@@ -333,7 +333,7 @@ function renderBreadcrumb() {
 }
 
 function buildThumbnail(doc, media) {
-  const isVideo = media.kind !== 'pdf';
+  const isVideo = media.kind === 'youtube' || (media.kind === 'drive' && doc.type === 'video');
   const wrap = document.createElement('div');
   wrap.className = 'thumb-wrap';
 
@@ -444,7 +444,7 @@ function renderDocs(subfolderCount) {
 
   filtered.forEach(doc => {
     const media = getMediaInfo(doc);
-    const isVideo = media.kind !== 'pdf';
+    const isVideo = media.kind === 'youtube' || (media.kind === 'drive' && doc.type === 'video');
     const fileUrl = `./pdfs/${encodePath(media.rawPath)}`;
 
     const card = document.createElement('article');
