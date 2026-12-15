@@ -27,6 +27,14 @@ function encodePath(p) {
   return p.split('/').map(encodeURIComponent).join('/');
 }
 
+function normalizeFolder(f) {
+  return (f || '')
+    .split('/')
+    .map(s => s.trim())
+    .filter(Boolean)
+    .join('/');
+}
+
 function getRawPath(doc) {
   return doc.path || doc.filename || '';
 }
@@ -42,7 +50,7 @@ function updateUrl(folder, docPath) {
 
 function applyStateFromUrl() {
   const params = new URLSearchParams(window.location.search);
-  currentFolder = params.get('folder') || '';
+  currentFolder = normalizeFolder(params.get('folder') || '');
   const docPath = params.get('doc') || '';
 
   renderAll();
@@ -151,49 +159,63 @@ function closePreview(pushHistory = true) {
 
 function renderFolders() {
   const q = searchEl.value.trim();
-  if (currentFolder || q) {
+  if (q) {
     folderSection.style.display = 'none';
-    return;
+    return 0;
   }
 
+  const prefix = currentFolder ? `${currentFolder}/` : '';
   const counts = new Map();
+
   docs.forEach(d => {
-    const f = (d.folder || 'Chung').trim();
-    counts.set(f, (counts.get(f) || 0) + 1);
+    const f = normalizeFolder(d.folder);
+    if (f && f.startsWith(prefix)) {
+      const rest = f.slice(prefix.length);
+      if (rest) {
+        const nextName = rest.split('/')[0];
+        const fullPath = prefix + nextName;
+        counts.set(fullPath, {
+          name: nextName,
+          count: (counts.get(fullPath)?.count || 0) + 1
+        });
+      }
+    }
   });
 
   folderListEl.replaceChildren();
   if (!counts.size) {
     folderSection.style.display = 'none';
-    return;
+    return 0;
   }
 
   folderSection.style.display = 'block';
-  counts.forEach((count, name) => {
+  counts.forEach((info, fullPath) => {
     const btn = document.createElement('button');
     btn.className = 'folder-card';
     btn.type = 'button';
 
     const icon = createFolderSvg();
-    icon.style.color = colorFor(name);
+    icon.style.color = colorFor(info.name);
 
     const title = document.createElement('div');
     title.className = 'folder-name';
-    title.textContent = name;
+    title.textContent = info.name;
 
     const sub = document.createElement('div');
     sub.className = 'folder-count';
-    sub.textContent = `${count} tài liệu`;
+    sub.textContent = `${info.count} tài liệu`;
 
     btn.append(icon, title, sub);
     btn.addEventListener('click', () => {
-      currentFolder = name;
+      currentFolder = fullPath;
       updateUrl(currentFolder, '');
       renderAll();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
     folderListEl.appendChild(btn);
   });
+
+  return counts.size;
 }
 
 function renderBreadcrumb() {
@@ -204,38 +226,59 @@ function renderBreadcrumb() {
   breadcrumbEl.style.display = 'flex';
   breadcrumbEl.replaceChildren();
 
-  const backBtn = document.createElement('button');
-  backBtn.className = 'crumb-btn';
-  backBtn.textContent = '← Tất cả thư mục';
-  backBtn.addEventListener('click', () => {
+  const homeBtn = document.createElement('button');
+  homeBtn.className = 'crumb-btn';
+  homeBtn.textContent = '← Trang chủ';
+  homeBtn.addEventListener('click', () => {
     currentFolder = '';
     updateUrl('', '');
     renderAll();
   });
+  breadcrumbEl.appendChild(homeBtn);
 
-  const sep = document.createElement('span');
-  sep.textContent = '/';
+  const parts = currentFolder.split('/');
+  let acc = '';
+  parts.forEach((part, idx) => {
+    acc = acc ? `${acc}/${part}` : part;
+    const sep = document.createElement('span');
+    sep.textContent = '/';
+    breadcrumbEl.appendChild(sep);
 
-  const curr = document.createElement('span');
-  curr.className = 'crumb-current';
-  curr.textContent = currentFolder;
-
-  breadcrumbEl.append(backBtn, sep, curr);
+    if (idx === parts.length - 1) {
+      const curr = document.createElement('span');
+      curr.className = 'crumb-current';
+      curr.textContent = part;
+      breadcrumbEl.appendChild(curr);
+    } else {
+      const targetPath = acc;
+      const btn = document.createElement('button');
+      btn.className = 'crumb-btn';
+      btn.textContent = part;
+      btn.addEventListener('click', () => {
+        currentFolder = targetPath;
+        updateUrl(currentFolder, '');
+        renderAll();
+      });
+      breadcrumbEl.appendChild(btn);
+    }
+  });
 }
 
 function buildThumbnail(doc) {
   const wrap = document.createElement('div');
   wrap.className = 'thumb-wrap';
 
+  const folderLabel = normalizeFolder(doc.folder).split('/').pop() || 'Tài liệu PDF';
+
   const makeFallback = () => {
     const fb = document.createElement('div');
     fb.className = 'thumb-fallback';
-    fb.style.background = colorFor(doc.folder || doc.title || 'PDF');
+    fb.style.background = colorFor(folderLabel || doc.title || 'PDF');
     const label = document.createElement('div');
     label.style.fontSize = '0.82rem';
     label.style.fontWeight = '600';
     label.style.opacity = '0.9';
-    label.textContent = doc.folder || 'Tài liệu PDF';
+    label.textContent = folderLabel;
     fb.append(createDocIconSvg(), label);
     return fb;
   };
@@ -288,19 +331,32 @@ async function downloadPdf(url, filename, btn) {
   }
 }
 
-function renderDocs() {
+function renderDocs(subfolderCount) {
   const q = searchEl.value.trim().toLowerCase();
-  docSectionTitle.textContent = currentFolder ? `Tài liệu trong "${currentFolder}"` : 'Tất cả tài liệu';
 
   const filtered = docs.filter(d => {
-    const folderName = (d.folder || 'Chung').trim();
-    const matchFolder = !currentFolder || folderName === currentFolder;
-    const matchText = !q ||
-      (d.title || '').toLowerCase().includes(q) ||
-      (d.description || '').toLowerCase().includes(q) ||
-      folderName.toLowerCase().includes(q);
-    return matchFolder && matchText;
+    const folderPath = normalizeFolder(d.folder);
+    if (q) {
+      return (d.title || '').toLowerCase().includes(q) ||
+             (d.description || '').toLowerCase().includes(q) ||
+             folderPath.toLowerCase().includes(q);
+    }
+    if (!currentFolder) return true;
+    return folderPath === currentFolder;
   });
+
+  // Nếu đang ở trong thư mục cha chỉ chứa thư mục con (chưa có file trực tiếp) thì ẩn khu vực file cho gọn
+  if (!q && currentFolder && !filtered.length && subfolderCount > 0) {
+    docSectionTitle.style.display = 'none';
+    docListEl.replaceChildren();
+    return;
+  }
+
+  docSectionTitle.style.display = 'block';
+  const currentName = currentFolder.split('/').pop();
+  docSectionTitle.textContent = q
+    ? 'Kết quả tìm kiếm'
+    : (currentFolder ? `Tài liệu trong "${currentName}"` : 'Tất cả tài liệu');
 
   docListEl.replaceChildren();
   if (!filtered.length) {
@@ -326,7 +382,7 @@ function renderDocs() {
     metaRow.className = 'meta-row';
     const badge = document.createElement('span');
     badge.className = 'badge';
-    badge.textContent = doc.folder || 'Chung';
+    badge.textContent = normalizeFolder(doc.folder).split('/').pop() || 'Chung';
     metaRow.appendChild(badge);
     if (doc.date) {
       const date = document.createElement('span');
@@ -366,8 +422,8 @@ function renderDocs() {
 
 function renderAll() {
   renderBreadcrumb();
-  renderFolders();
-  renderDocs();
+  const subfolderCount = renderFolders();
+  renderDocs(subfolderCount);
 }
 
 document.getElementById('homeBtn').addEventListener('click', () => {
