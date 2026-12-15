@@ -366,6 +366,24 @@ header {
   text-align: center;
 }
 
+.thumb-video-tag {
+  background: rgba(220, 38, 38, 0.9);
+}
+
+.pdf-viewer.is-video {
+  padding: 0;
+  background: #000;
+  justify-content: center;
+}
+
+.video-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #000;
+}
+
+
 /* Tối ưu điện thoại */
 @media (max-width: 600px) {
   body { padding: 12px; }
