@@ -1,0 +1,357 @@
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let docs = [];
+let currentFolder = '';
+let renderToken = 0;
+
+const searchEl = document.getElementById('search');
+const breadcrumbEl = document.getElementById('breadcrumb');
+const folderSection = document.getElementById('folderSection');
+const folderListEl = document.getElementById('folderList');
+const docSectionTitle = document.getElementById('docSectionTitle');
+const docListEl = document.getElementById('docList');
+const modal = document.getElementById('modal');
+const pdfViewer = document.getElementById('pdfViewer');
+const modalTitle = document.getElementById('modalTitle');
+
+const PALETTE = ['#0284c7', '#2563eb', '#0f766e', '#7c3aed', '#be123c', '#b45309', '#334155'];
+
+function colorFor(text) {
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = text.charCodeAt(i) + ((hash << 5) - hash);
+  return PALETTE[Math.abs(hash) % PALETTE.length];
+}
+
+function encodePath(p) {
+  return p.split('/').map(encodeURIComponent).join('/');
+}
+
+function getRawPath(doc) {
+  return doc.path || doc.filename || '';
+}
+
+function updateUrl(folder, docPath) {
+  const params = new URLSearchParams();
+  if (folder) params.set('folder', folder);
+  if (docPath) params.set('doc', docPath);
+  const query = params.toString();
+  const newUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname;
+  history.pushState({ folder, docPath }, '', newUrl);
+}
+
+function applyStateFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  currentFolder = params.get('folder') || '';
+  const docPath = params.get('doc') || '';
+
+  renderAll();
+
+  if (docPath) {
+    const found = docs.find(d => getRawPath(d) === docPath);
+    if (found) {
+      openPdf(`./pdfs/${encodePath(docPath)}`, found.title, docPath, false);
+      return;
+    }
+  }
+  closePreview(false);
+}
+
+async function loadDocs() {
+  try {
+    const res = await fetch(`./data.json?t=${Date.now()}`);
+    if (!res.ok) throw new Error();
+    docs = await res.json();
+    applyStateFromUrl();
+  } catch {
+    docListEl.replaceChildren();
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = 'Không tải được danh sách tài liệu. Hãy kiểm tra lại file data.json.';
+    docListEl.appendChild(p);
+  }
+}
+
+function createFolderSvg() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('class', 'folder-icon');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z');
+  svg.appendChild(path);
+  return svg;
+}
+
+function createDocIconSvg() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', '36');
+  svg.setAttribute('height', '36');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p1.setAttribute('d', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z');
+  const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  p2.setAttribute('points', '14 2 14 8 20 8');
+  svg.append(p1, p2);
+  return svg;
+}
+
+function setViewerMessage(text) {
+  pdfViewer.replaceChildren();
+  const div = document.createElement('div');
+  div.className = 'pdf-loading';
+  div.textContent = text;
+  pdfViewer.appendChild(div);
+}
+
+async function openPdf(url, title, docPath, pushHistory = true) {
+  if (pushHistory) updateUrl(currentFolder, docPath);
+
+  const currentToken = ++renderToken;
+  modalTitle.textContent = title;
+  modal.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  setViewerMessage('Đang tải tài liệu...');
+
+  try {
+    const pdf = await pdfjsLib.getDocument(url).promise;
+    if (currentToken !== renderToken) return;
+    pdfViewer.replaceChildren();
+
+    const scale = window.innerWidth <= 600 ? 1.5 : 1.8;
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      if (currentToken !== renderToken) return;
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      pdfViewer.appendChild(canvas);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    }
+  } catch {
+    if (currentToken === renderToken) {
+      setViewerMessage('Không tải được PDF. Vui lòng thử lại hoặc dùng nút Tải về.');
+    }
+  }
+}
+
+function closePreview(pushHistory = true) {
+  if (pushHistory && modal.classList.contains('open')) {
+    updateUrl(currentFolder, '');
+  }
+  renderToken++;
+  modal.classList.remove('open');
+  document.body.style.overflow = '';
+  pdfViewer.replaceChildren();
+}
+
+function renderFolders() {
+  const q = searchEl.value.trim();
+  if (currentFolder || q) {
+    folderSection.style.display = 'none';
+    return;
+  }
+
+  const counts = new Map();
+  docs.forEach(d => {
+    const f = (d.folder || 'Chung').trim();
+    counts.set(f, (counts.get(f) || 0) + 1);
+  });
+
+  folderListEl.replaceChildren();
+  if (!counts.size) {
+    folderSection.style.display = 'none';
+    return;
+  }
+
+  folderSection.style.display = 'block';
+  counts.forEach((count, name) => {
+    const btn = document.createElement('button');
+    btn.className = 'folder-card';
+    btn.type = 'button';
+
+    const icon = createFolderSvg();
+    icon.style.color = colorFor(name);
+
+    const title = document.createElement('div');
+    title.className = 'folder-name';
+    title.textContent = name;
+
+    const sub = document.createElement('div');
+    sub.className = 'folder-count';
+    sub.textContent = `${count} tài liệu`;
+
+    btn.append(icon, title, sub);
+    btn.addEventListener('click', () => {
+      currentFolder = name;
+      updateUrl(currentFolder, '');
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    folderListEl.appendChild(btn);
+  });
+}
+
+function renderBreadcrumb() {
+  if (!currentFolder) {
+    breadcrumbEl.style.display = 'none';
+    return;
+  }
+  breadcrumbEl.style.display = 'flex';
+  breadcrumbEl.replaceChildren();
+
+  const backBtn = document.createElement('button');
+  backBtn.className = 'crumb-btn';
+  backBtn.textContent = '← Tất cả thư mục';
+  backBtn.addEventListener('click', () => {
+    currentFolder = '';
+    updateUrl('', '');
+    renderAll();
+  });
+
+  const sep = document.createElement('span');
+  sep.textContent = '/';
+
+  const curr = document.createElement('span');
+  curr.className = 'crumb-current';
+  curr.textContent = currentFolder;
+
+  breadcrumbEl.append(backBtn, sep, curr);
+}
+
+function buildThumbnail(doc) {
+  const wrap = document.createElement('div');
+  wrap.className = 'thumb-wrap';
+
+  const makeFallback = () => {
+    const fb = document.createElement('div');
+    fb.className = 'thumb-fallback';
+    fb.style.background = colorFor(doc.folder || doc.title || 'PDF');
+    const label = document.createElement('div');
+    label.style.fontSize = '0.82rem';
+    label.style.fontWeight = '600';
+    label.style.opacity = '0.9';
+    label.textContent = doc.folder || 'Tài liệu PDF';
+    fb.append(createDocIconSvg(), label);
+    return fb;
+  };
+
+  if (doc.cover) {
+    const img = document.createElement('img');
+    img.className = 'thumb-img';
+    img.loading = 'lazy';
+    img.alt = doc.title || 'Ảnh bìa tài liệu';
+    img.src = `./covers/${encodePath(doc.cover)}`;
+    img.addEventListener('error', () => {
+      img.replaceWith(makeFallback());
+    });
+    wrap.appendChild(img);
+  } else {
+    wrap.appendChild(makeFallback());
+  }
+
+  const tag = document.createElement('span');
+  tag.className = 'thumb-pdf-tag';
+  tag.textContent = 'PDF';
+  wrap.appendChild(tag);
+  return wrap;
+}
+
+function renderDocs() {
+  const q = searchEl.value.trim().toLowerCase();
+  docSectionTitle.textContent = currentFolder ? `Tài liệu trong "${currentFolder}"` : 'Tất cả tài liệu';
+
+  const filtered = docs.filter(d => {
+    const folderName = (d.folder || 'Chung').trim();
+    const matchFolder = !currentFolder || folderName === currentFolder;
+    const matchText = !q ||
+      (d.title || '').toLowerCase().includes(q) ||
+      (d.description || '').toLowerCase().includes(q) ||
+      folderName.toLowerCase().includes(q);
+    return matchFolder && matchText;
+  });
+
+  docListEl.replaceChildren();
+  if (!filtered.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = 'Không tìm thấy tài liệu nào phù hợp.';
+    docListEl.appendChild(p);
+    return;
+  }
+
+  filtered.forEach(doc => {
+    const rawPath = getRawPath(doc);
+    const fileUrl = `./pdfs/${encodePath(rawPath)}`;
+    const card = document.createElement('article');
+    card.className = 'card';
+
+    card.appendChild(buildThumbnail(doc));
+
+    const body = document.createElement('div');
+    body.className = 'card-body';
+
+    const metaRow = document.createElement('div');
+    metaRow.className = 'meta-row';
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = doc.folder || 'Chung';
+    metaRow.appendChild(badge);
+    if (doc.date) {
+      const date = document.createElement('span');
+      date.className = 'date';
+      date.textContent = doc.date;
+      metaRow.appendChild(date);
+    }
+
+    const title = document.createElement('h2');
+    title.textContent = doc.title;
+
+    const desc = document.createElement('p');
+    desc.className = 'desc';
+    desc.textContent = doc.description || '';
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    const viewBtn = document.createElement('button');
+    viewBtn.className = 'btn btn-view';
+    viewBtn.textContent = 'Xem';
+    viewBtn.addEventListener('click', () => openPdf(fileUrl, doc.title, rawPath, true));
+
+    const dlLink = document.createElement('a');
+    dlLink.className = 'btn btn-dl';
+    dlLink.href = fileUrl;
+    dlLink.download = rawPath.split('/').pop() || 'tai-lieu.pdf';
+    dlLink.textContent = 'Tải về';
+
+    actions.append(viewBtn, dlLink);
+    body.append(metaRow, title, desc, actions);
+    card.appendChild(body);
+    docListEl.appendChild(card);
+  });
+}
+
+function renderAll() {
+  renderBreadcrumb();
+  renderFolders();
+  renderDocs();
+}
+
+document.getElementById('homeBtn').addEventListener('click', () => {
+  currentFolder = '';
+  searchEl.value = '';
+  updateUrl('', '');
+  renderAll();
+});
+document.getElementById('closeModal').addEventListener('click', () => closePreview(true));
+modal.addEventListener('click', (e) => { if (e.target === modal) closePreview(true); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(true); });
+window.addEventListener('popstate', applyStateFromUrl);
+searchEl.addEventListener('input', renderAll);
+
+loadDocs();
