@@ -48,8 +48,19 @@ function extractDriveId(url) {
   return null;
 }
 
-function isVideoDoc(doc) {
-  return doc.type === 'video' || Boolean(extractDriveId(getRawPath(doc)));
+function extractYoutubeId(url) {
+  if (!url) return null;
+  const m = url.match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+
+function getMediaInfo(doc) {
+  const rawPath = getRawPath(doc);
+  const ytId = extractYoutubeId(rawPath);
+  if (ytId) return { kind: 'youtube', id: ytId, rawPath };
+  const driveId = extractDriveId(rawPath);
+  if (driveId) return { kind: 'drive', id: driveId, rawPath };
+  return { kind: 'pdf', id: null, rawPath };
 }
 
 function updateUrl(folder, docPath) {
@@ -71,12 +82,7 @@ function applyStateFromUrl() {
   if (docPath) {
     const found = docs.find(d => getRawPath(d) === docPath);
     if (found) {
-      const driveId = extractDriveId(docPath);
-      if (driveId) {
-        openVideo(driveId, found.title, docPath, false);
-      } else {
-        openPdf(`./pdfs/${encodePath(docPath)}`, found.title, docPath, false);
-      }
+      openDoc(found, false);
       return;
     }
   }
@@ -145,6 +151,17 @@ function setViewerMessage(text) {
   pdfViewer.appendChild(div);
 }
 
+function openDoc(doc, pushHistory = true) {
+  const media = getMediaInfo(doc);
+  if (media.kind === 'youtube') {
+    openVideo(`https://www.youtube-nocookie.com/embed/${media.id}?rel=0`, doc.title, media.rawPath, pushHistory);
+  } else if (media.kind === 'drive') {
+    openVideo(`https://drive.google.com/file/d/${media.id}/preview`, doc.title, media.rawPath, pushHistory);
+  } else {
+    openPdf(`./pdfs/${encodePath(media.rawPath)}`, doc.title, media.rawPath, pushHistory);
+  }
+}
+
 async function openPdf(url, title, docPath, pushHistory = true) {
   if (pushHistory) updateUrl(currentFolder, docPath);
 
@@ -178,7 +195,7 @@ async function openPdf(url, title, docPath, pushHistory = true) {
   }
 }
 
-function openVideo(driveId, title, docPath, pushHistory = true) {
+function openVideo(embedUrl, title, docPath, pushHistory = true) {
   if (pushHistory) updateUrl(currentFolder, docPath);
 
   renderToken++;
@@ -190,8 +207,8 @@ function openVideo(driveId, title, docPath, pushHistory = true) {
   pdfViewer.replaceChildren();
   const iframe = document.createElement('iframe');
   iframe.className = 'video-frame';
-  iframe.src = `https://drive.google.com/file/d/${driveId}/preview`;
-  iframe.allow = 'autoplay; fullscreen';
+  iframe.src = embedUrl;
+  iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen';
   iframe.allowFullscreen = true;
   iframe.title = title || 'Trình phát video';
   pdfViewer.appendChild(iframe);
@@ -315,7 +332,8 @@ function renderBreadcrumb() {
   });
 }
 
-function buildThumbnail(doc, isVideo) {
+function buildThumbnail(doc, media) {
+  const isVideo = media.kind !== 'pdf';
   const wrap = document.createElement('div');
   wrap.className = 'thumb-wrap';
 
@@ -334,12 +352,19 @@ function buildThumbnail(doc, isVideo) {
     return fb;
   };
 
+  let imgSrc = '';
   if (doc.cover) {
+    imgSrc = `./covers/${encodePath(doc.cover)}`;
+  } else if (media.kind === 'youtube') {
+    imgSrc = `https://i.ytimg.com/vi/${media.id}/hqdefault.jpg`;
+  }
+
+  if (imgSrc) {
     const img = document.createElement('img');
     img.className = 'thumb-img';
     img.loading = 'lazy';
     img.alt = doc.title || 'Ảnh bìa';
-    img.src = `./covers/${encodePath(doc.cover)}`;
+    img.src = imgSrc;
     img.addEventListener('error', () => {
       img.replaceWith(makeFallback());
     });
@@ -418,15 +443,14 @@ function renderDocs(subfolderCount) {
   }
 
   filtered.forEach(doc => {
-    const rawPath = getRawPath(doc);
-    const driveId = extractDriveId(rawPath);
-    const isVideo = isVideoDoc(doc);
-    const fileUrl = `./pdfs/${encodePath(rawPath)}`;
+    const media = getMediaInfo(doc);
+    const isVideo = media.kind !== 'pdf';
+    const fileUrl = `./pdfs/${encodePath(media.rawPath)}`;
 
     const card = document.createElement('article');
     card.className = 'card';
 
-    card.appendChild(buildThumbnail(doc, isVideo));
+    card.appendChild(buildThumbnail(doc, media));
 
     const body = document.createElement('div');
     body.className = 'card-body';
@@ -457,28 +481,27 @@ function renderDocs(subfolderCount) {
     const viewBtn = document.createElement('button');
     viewBtn.className = 'btn btn-view';
     viewBtn.textContent = isVideo ? 'Xem video' : 'Xem';
-    viewBtn.addEventListener('click', () => {
-      if (driveId) {
-        openVideo(driveId, doc.title, rawPath, true);
-      } else {
-        openPdf(fileUrl, doc.title, rawPath, true);
-      }
-    });
+    viewBtn.addEventListener('click', () => openDoc(doc, true));
 
-    const dlBtn = document.createElement('button');
-    dlBtn.className = 'btn btn-dl';
-    dlBtn.type = 'button';
-    dlBtn.textContent = 'Tải về';
-    if (driveId) {
-      dlBtn.addEventListener('click', () => {
-        window.open(`https://drive.google.com/uc?export=download&id=${driveId}`, '_blank', 'noopener,noreferrer');
-      });
+    if (media.kind === 'youtube') {
+      viewBtn.style.gridColumn = '1 / -1';
+      actions.append(viewBtn);
     } else {
-      const downloadName = rawPath.split('/').pop() || 'tai-lieu.pdf';
-      dlBtn.addEventListener('click', () => downloadPdf(fileUrl, downloadName, dlBtn));
+      const dlBtn = document.createElement('button');
+      dlBtn.className = 'btn btn-dl';
+      dlBtn.type = 'button';
+      dlBtn.textContent = 'Tải về';
+      if (media.kind === 'drive') {
+        dlBtn.addEventListener('click', () => {
+          window.open(`https://drive.google.com/uc?export=download&id=${media.id}`, '_blank', 'noopener,noreferrer');
+        });
+      } else {
+        const downloadName = media.rawPath.split('/').pop() || 'tai-lieu.pdf';
+        dlBtn.addEventListener('click', () => downloadPdf(fileUrl, downloadName, dlBtn));
+      }
+      actions.append(viewBtn, dlBtn);
     }
 
-    actions.append(viewBtn, dlBtn);
     body.append(metaRow, title, desc, actions);
     card.appendChild(body);
     docListEl.appendChild(card);
