@@ -261,6 +261,33 @@ function buildThumbnail(doc) {
   return wrap;
 }
 
+async function downloadPdf(url, filename, btn) {
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Đang tải...';
+
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error();
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+
+    const tempLink = document.createElement('a');
+    tempLink.href = blobUrl;
+    tempLink.download = filename;
+    document.body.appendChild(tempLink);
+    tempLink.click();
+    tempLink.remove();
+
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  } catch {
+    alert('Không tải được file. Vui lòng thử lại.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalText;
+  }
+}
+
 function renderDocs() {
   const q = searchEl.value.trim().toLowerCase();
   docSectionTitle.textContent = currentFolder ? `Tài liệu trong "${currentFolder}"` : 'Tất cả tài liệu';
@@ -323,13 +350,14 @@ function renderDocs() {
     viewBtn.textContent = 'Xem';
     viewBtn.addEventListener('click', () => openPdf(fileUrl, doc.title, rawPath, true));
 
-    const dlLink = document.createElement('a');
-    dlLink.className = 'btn btn-dl';
-    dlLink.href = fileUrl;
-    dlLink.download = rawPath.split('/').pop() || 'tai-lieu.pdf';
-    dlLink.textContent = 'Tải về';
+    const dlBtn = document.createElement('button');
+    dlBtn.className = 'btn btn-dl';
+    dlBtn.type = 'button';
+    dlBtn.textContent = 'Tải về';
+    const downloadName = rawPath.split('/').pop() || 'tai-lieu.pdf';
+    dlBtn.addEventListener('click', () => downloadPdf(fileUrl, downloadName, dlBtn));
 
-    actions.append(viewBtn, dlLink);
+    actions.append(viewBtn, dlBtn);
     body.append(metaRow, title, desc, actions);
     card.appendChild(body);
     docListEl.appendChild(card);
