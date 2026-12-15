@@ -369,12 +369,17 @@ header {
 /* Tối ưu điện thoại */
 @media (max-width: 600px) {
   body { padding: 12px; }
-  header { flex-direction: column; align-items: stretch; gap: 12px; }
-  .search-box { max-width: none; min-width: 0; }
+  header { flex-direction: row; align-items: center; gap: 10px; }
+  .logo { width: 34px; height: 34px; }
+  .brand { gap: 8px; }
+  .brand-text h1 { font-size: 1rem; white-space: nowrap; }
+  .brand-text span { display: none; }
+  .search-box { flex: 1; min-width: 0; max-width: none; padding: 8px 10px; font-size: 0.9rem; }
   .folder-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
   .doc-grid { grid-template-columns: 1fr; }
   .modal { padding: 0; }
   .modal-bar { border-radius: 0; }
   .pdf-viewer { border-radius: 0; padding: 8px; gap: 8px; }
 }
+
 
