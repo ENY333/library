@@ -39,6 +39,19 @@ function getRawPath(doc) {
   return doc.path || doc.filename || '';
 }
 
+function extractDriveId(url) {
+  if (!url) return null;
+  const m1 = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (m1) return m1[1];
+  const m2 = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m2) return m2[1];
+  return null;
+}
+
+function isVideoDoc(doc) {
+  return doc.type === 'video' || Boolean(extractDriveId(getRawPath(doc)));
+}
+
 function updateUrl(folder, docPath) {
   const params = new URLSearchParams();
   if (folder) params.set('folder', folder);
@@ -58,7 +71,12 @@ function applyStateFromUrl() {
   if (docPath) {
     const found = docs.find(d => getRawPath(d) === docPath);
     if (found) {
-      openPdf(`./pdfs/${encodePath(docPath)}`, found.title, docPath, false);
+      const driveId = extractDriveId(docPath);
+      if (driveId) {
+        openVideo(driveId, found.title, docPath, false);
+      } else {
+        openPdf(`./pdfs/${encodePath(docPath)}`, found.title, docPath, false);
+      }
       return;
     }
   }
@@ -91,7 +109,7 @@ function createFolderSvg() {
   return svg;
 }
 
-function createDocIconSvg() {
+function createDocIconSvg(isVideo) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('width', '36');
   svg.setAttribute('height', '36');
@@ -99,11 +117,23 @@ function createDocIconSvg() {
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '1.8');
-  const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  p1.setAttribute('d', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z');
-  const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  p2.setAttribute('points', '14 2 14 8 20 8');
-  svg.append(p1, p2);
+
+  if (isVideo) {
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '12');
+    circle.setAttribute('cy', '12');
+    circle.setAttribute('r', '10');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    poly.setAttribute('points', '10 8 16 12 10 16 10 8');
+    poly.setAttribute('fill', 'currentColor');
+    svg.append(circle, poly);
+  } else {
+    const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p1.setAttribute('d', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z');
+    const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    p2.setAttribute('points', '14 2 14 8 20 8');
+    svg.append(p1, p2);
+  }
   return svg;
 }
 
@@ -120,6 +150,7 @@ async function openPdf(url, title, docPath, pushHistory = true) {
 
   const currentToken = ++renderToken;
   modalTitle.textContent = title;
+  pdfViewer.classList.remove('is-video');
   modal.classList.add('open');
   document.body.style.overflow = 'hidden';
   setViewerMessage('Đang tải tài liệu...');
@@ -147,12 +178,32 @@ async function openPdf(url, title, docPath, pushHistory = true) {
   }
 }
 
+function openVideo(driveId, title, docPath, pushHistory = true) {
+  if (pushHistory) updateUrl(currentFolder, docPath);
+
+  renderToken++;
+  modalTitle.textContent = title;
+  pdfViewer.classList.add('is-video');
+  modal.classList.add('open');
+  document.body.style.overflow = 'hidden';
+
+  pdfViewer.replaceChildren();
+  const iframe = document.createElement('iframe');
+  iframe.className = 'video-frame';
+  iframe.src = `https://drive.google.com/file/d/${driveId}/preview`;
+  iframe.allow = 'autoplay; fullscreen';
+  iframe.allowFullscreen = true;
+  iframe.title = title || 'Trình phát video';
+  pdfViewer.appendChild(iframe);
+}
+
 function closePreview(pushHistory = true) {
   if (pushHistory && modal.classList.contains('open')) {
     updateUrl(currentFolder, '');
   }
   renderToken++;
   modal.classList.remove('open');
+  pdfViewer.classList.remove('is-video');
   document.body.style.overflow = '';
   pdfViewer.replaceChildren();
 }
@@ -264,11 +315,11 @@ function renderBreadcrumb() {
   });
 }
 
-function buildThumbnail(doc) {
+function buildThumbnail(doc, isVideo) {
   const wrap = document.createElement('div');
   wrap.className = 'thumb-wrap';
 
-  const folderLabel = normalizeFolder(doc.folder).split('/').pop() || 'Tài liệu PDF';
+  const folderLabel = normalizeFolder(doc.folder).split('/').pop() || (isVideo ? 'Video bài giảng' : 'Tài liệu PDF');
 
   const makeFallback = () => {
     const fb = document.createElement('div');
@@ -279,7 +330,7 @@ function buildThumbnail(doc) {
     label.style.fontWeight = '600';
     label.style.opacity = '0.9';
     label.textContent = folderLabel;
-    fb.append(createDocIconSvg(), label);
+    fb.append(createDocIconSvg(isVideo), label);
     return fb;
   };
 
@@ -287,7 +338,7 @@ function buildThumbnail(doc) {
     const img = document.createElement('img');
     img.className = 'thumb-img';
     img.loading = 'lazy';
-    img.alt = doc.title || 'Ảnh bìa tài liệu';
+    img.alt = doc.title || 'Ảnh bìa';
     img.src = `./covers/${encodePath(doc.cover)}`;
     img.addEventListener('error', () => {
       img.replaceWith(makeFallback());
@@ -298,8 +349,8 @@ function buildThumbnail(doc) {
   }
 
   const tag = document.createElement('span');
-  tag.className = 'thumb-pdf-tag';
-  tag.textContent = 'PDF';
+  tag.className = isVideo ? 'thumb-pdf-tag thumb-video-tag' : 'thumb-pdf-tag';
+  tag.textContent = isVideo ? 'VIDEO' : 'PDF';
   wrap.appendChild(tag);
   return wrap;
 }
@@ -345,7 +396,6 @@ function renderDocs(subfolderCount) {
     return folderPath === currentFolder;
   });
 
-  // Nếu đang ở trong thư mục cha chỉ chứa thư mục con (chưa có file trực tiếp) thì ẩn khu vực file cho gọn
   if (!q && currentFolder && !filtered.length && subfolderCount > 0) {
     docSectionTitle.style.display = 'none';
     docListEl.replaceChildren();
@@ -369,11 +419,14 @@ function renderDocs(subfolderCount) {
 
   filtered.forEach(doc => {
     const rawPath = getRawPath(doc);
+    const driveId = extractDriveId(rawPath);
+    const isVideo = isVideoDoc(doc);
     const fileUrl = `./pdfs/${encodePath(rawPath)}`;
+
     const card = document.createElement('article');
     card.className = 'card';
 
-    card.appendChild(buildThumbnail(doc));
+    card.appendChild(buildThumbnail(doc, isVideo));
 
     const body = document.createElement('div');
     body.className = 'card-body';
@@ -403,15 +456,27 @@ function renderDocs(subfolderCount) {
 
     const viewBtn = document.createElement('button');
     viewBtn.className = 'btn btn-view';
-    viewBtn.textContent = 'Xem';
-    viewBtn.addEventListener('click', () => openPdf(fileUrl, doc.title, rawPath, true));
+    viewBtn.textContent = isVideo ? 'Xem video' : 'Xem';
+    viewBtn.addEventListener('click', () => {
+      if (driveId) {
+        openVideo(driveId, doc.title, rawPath, true);
+      } else {
+        openPdf(fileUrl, doc.title, rawPath, true);
+      }
+    });
 
     const dlBtn = document.createElement('button');
     dlBtn.className = 'btn btn-dl';
     dlBtn.type = 'button';
     dlBtn.textContent = 'Tải về';
-    const downloadName = rawPath.split('/').pop() || 'tai-lieu.pdf';
-    dlBtn.addEventListener('click', () => downloadPdf(fileUrl, downloadName, dlBtn));
+    if (driveId) {
+      dlBtn.addEventListener('click', () => {
+        window.open(`https://drive.google.com/uc?export=download&id=${driveId}`, '_blank', 'noopener,noreferrer');
+      });
+    } else {
+      const downloadName = rawPath.split('/').pop() || 'tai-lieu.pdf';
+      dlBtn.addEventListener('click', () => downloadPdf(fileUrl, downloadName, dlBtn));
+    }
 
     actions.append(viewBtn, dlBtn);
     body.append(metaRow, title, desc, actions);
