@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Kho Tài liệu PDF</title>
-  <!-- Favicon SVG tự tạo đồng bộ với Logo -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Cpath d='M18 16h18l10 10v22a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V20a4 4 0 0 1 4-4z' fill='%23fff'/%3E%3Cpath d='M36 16v10h10' fill='%23cbd5e1'/%3E%3Crect x='22' y='34' width='20' height='3.5' rx='1.5' fill='%230284c7'/%3E%3Crect x='22' y='41' width='14' height='3.5' rx='1.5' fill='%2394a3b8'/%3E%3C/svg%3E" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
@@ -20,7 +19,7 @@
     .search-box { width: 100%; padding: 12px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 1rem; background: #fff; }
     .search-box:focus { outline: 2px solid #0284c7; border-color: transparent; }
 
-    /* Thanh điều hướng thư mục (Breadcrumb) */
+    /* Thanh điều hướng thư mục */
     .breadcrumb { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 0.9rem; color: #475569; flex-wrap: wrap; }
     .crumb-btn { background: #e2e8f0; color: #0f172a; border: none; padding: 6px 12px; border-radius: 8px; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
     .crumb-current { font-weight: 600; color: #0f172a; }
@@ -58,30 +57,48 @@
     .btn-dl { background: #e2e8f0; color: #0f172a; }
     .empty { color: #64748b; text-align: center; padding: 40px 16px; grid-column: 1 / -1; }
 
-    /* Cửa sổ xem PDF tối ưu điện thoại */
+    /* Cửa sổ xem PDF dùng PDF.js */
     .modal { display: none; position: fixed; inset: 0; height: 100dvh; background: rgba(15, 23, 42, 0.85); z-index: 100; padding: 12px; }
     .modal.open { display: flex; flex-direction: column; }
     .modal-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fff; padding: 10px 12px; border-radius: 10px 10px 0 0; }
     .modal-title { font-size: 0.95rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .modal-actions { display: flex; gap: 8px; flex-shrink: 0; }
     .modal-actions .btn { min-height: 36px; padding: 6px 12px; font-size: 0.85rem; }
-    .modal iframe { flex: 1; width: 100%; border: none; background: #fff; border-radius: 0 0 10px 10px; }
 
-    /* Điều chỉnh riêng cho màn hình điện thoại */
+    .pdf-viewer {
+      flex: 1;
+      overflow-y: auto;
+      background: #334155;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      border-radius: 0 0 10px 10px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .pdf-viewer canvas {
+      max-width: 100%;
+      height: auto !important;
+      background: #fff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+      border-radius: 4px;
+    }
+    .pdf-loading { color: #fff; padding: 32px; font-size: 0.95rem; text-align: center; }
+
     @media (max-width: 600px) {
       body { padding: 12px; }
       .folder-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
       .doc-grid { grid-template-columns: 1fr; }
       .modal { padding: 0; }
       .modal-bar { border-radius: 0; }
-      .modal iframe { border-radius: 0; }
+      .pdf-viewer { border-radius: 0; padding: 8px; gap: 8px; }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand" id="homeBtn" title="Về trang chủ">
-      <!-- Logo SVG của web -->
       <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
         <rect width="64" height="64" rx="14" fill="#0f172a"/>
         <path d="M18 16h18l10 10v22a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V20a4 4 0 0 1 4-4z" fill="#ffffff"/>
@@ -113,16 +130,21 @@
     <div class="modal-bar">
       <div id="modalTitle" class="modal-title"></div>
       <div class="modal-actions">
-        <a id="openTab" class="btn btn-dl" target="_blank" rel="noopener noreferrer">Mở toàn màn hình</a>
+        <a id="openTab" class="btn btn-dl" target="_blank" rel="noopener noreferrer">Tải / Mở gốc</a>
         <button id="closeModal" class="btn btn-view">Đóng</button>
       </div>
     </div>
-    <iframe id="pdfFrame" title="Trình xem PDF"></iframe>
+    <div id="pdfViewer" class="pdf-viewer"></div>
   </div>
 
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
     let docs = [];
-    let currentFolder = ''; // '' = Trang chủ (xem tất cả)
+    let currentFolder = '';
+    let renderToken = 0;
 
     const searchEl = document.getElementById('search');
     const breadcrumbEl = document.getElementById('breadcrumb');
@@ -131,11 +153,10 @@
     const docSectionTitle = document.getElementById('docSectionTitle');
     const docListEl = document.getElementById('docList');
     const modal = document.getElementById('modal');
-    const pdfFrame = document.getElementById('pdfFrame');
+    const pdfViewer = document.getElementById('pdfViewer');
     const modalTitle = document.getElementById('modalTitle');
     const openTab = document.getElementById('openTab');
 
-    // Bảng màu tự động cho ảnh bìa mặc định theo tên chủ đề
     const PALETTE = ['#0284c7', '#2563eb', '#0f766e', '#7c3aed', '#be123c', '#b45309', '#334155'];
     function colorFor(text) {
       let hash = 0;
@@ -187,6 +208,52 @@
       p2.setAttribute('points', '14 2 14 8 20 8');
       svg.append(p1, p2);
       return svg;
+    }
+
+    function setViewerMessage(text) {
+      pdfViewer.replaceChildren();
+      const div = document.createElement('div');
+      div.className = 'pdf-loading';
+      div.textContent = text;
+      pdfViewer.appendChild(div);
+    }
+
+    async function openPdf(url, title) {
+      const currentToken = ++renderToken;
+      modalTitle.textContent = title;
+      openTab.href = url;
+      modal.classList.add('open');
+      document.body.style.overflow = 'hidden';
+      setViewerMessage('Đang tải tài liệu...');
+
+      try {
+        const pdf = await pdfjsLib.getDocument(url).promise;
+        if (currentToken !== renderToken) return;
+        pdfViewer.replaceChildren();
+
+        const scale = window.innerWidth <= 600 ? 1.5 : 1.8;
+        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+          if (currentToken !== renderToken) return;
+          const page = await pdf.getPage(pageNum);
+          const viewport = page.getViewport({ scale });
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          pdfViewer.appendChild(canvas);
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        }
+      } catch {
+        if (currentToken === renderToken) {
+          setViewerMessage('Không tải được PDF. Hãy bấm nút "Tải / Mở gốc" ở góc trên.');
+        }
+      }
+    }
+
+    function closePreview() {
+      renderToken++;
+      modal.classList.remove('open');
+      document.body.style.overflow = '';
+      pdfViewer.replaceChildren();
     }
 
     function renderFolders() {
@@ -359,12 +426,7 @@
         const viewBtn = document.createElement('button');
         viewBtn.className = 'btn btn-view';
         viewBtn.textContent = 'Xem';
-        viewBtn.addEventListener('click', () => {
-          modalTitle.textContent = doc.title;
-          pdfFrame.src = fileUrl;
-          openTab.href = fileUrl;
-          modal.classList.add('open');
-        });
+        viewBtn.addEventListener('click', () => openPdf(fileUrl, doc.title));
 
         const dlLink = document.createElement('a');
         dlLink.className = 'btn btn-dl';
@@ -383,11 +445,6 @@
       renderBreadcrumb();
       renderFolders();
       renderDocs();
-    }
-
-    function closePreview() {
-      modal.classList.remove('open');
-      pdfFrame.src = '';
     }
 
     document.getElementById('homeBtn').addEventListener('click', () => {
