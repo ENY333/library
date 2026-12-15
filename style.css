@@ -369,9 +369,12 @@ header {
 /* Tối ưu điện thoại */
 @media (max-width: 600px) {
   body { padding: 12px; }
+  header { flex-direction: column; align-items: stretch; gap: 12px; }
+  .search-box { max-width: none; min-width: 0; }
   .folder-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
   .doc-grid { grid-template-columns: 1fr; }
   .modal { padding: 0; }
   .modal-bar { border-radius: 0; }
   .pdf-viewer { border-radius: 0; padding: 8px; gap: 8px; }
 }
+
