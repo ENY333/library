@@ -63,7 +63,7 @@
     .modal-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fff; padding: 10px 12px; border-radius: 10px 10px 0 0; }
     .modal-title { font-size: 0.95rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .modal-actions { display: flex; gap: 8px; flex-shrink: 0; }
-    .modal-actions .btn { min-height: 36px; padding: 6px 12px; font-size: 0.85rem; }
+    .modal-actions .btn { min-height: 36px; padding: 6px 14px; font-size: 0.85rem; }
 
     .pdf-viewer {
       flex: 1;
@@ -130,7 +130,6 @@
     <div class="modal-bar">
       <div id="modalTitle" class="modal-title"></div>
       <div class="modal-actions">
-        <a id="openTab" class="btn btn-dl" target="_blank" rel="noopener noreferrer">Tải / Mở gốc</a>
         <button id="closeModal" class="btn btn-view">Đóng</button>
       </div>
     </div>
@@ -155,7 +154,6 @@
     const modal = document.getElementById('modal');
     const pdfViewer = document.getElementById('pdfViewer');
     const modalTitle = document.getElementById('modalTitle');
-    const openTab = document.getElementById('openTab');
 
     const PALETTE = ['#0284c7', '#2563eb', '#0f766e', '#7c3aed', '#be123c', '#b45309', '#334155'];
     function colorFor(text) {
@@ -168,12 +166,43 @@
       return p.split('/').map(encodeURIComponent).join('/');
     }
 
+    function getRawPath(doc) {
+      return doc.path || doc.filename || '';
+    }
+
+    // Lưu trạng thái thư mục & file đang xem lên URL để không bị mất khi F5
+    function updateUrl(folder, docPath) {
+      const params = new URLSearchParams();
+      if (folder) params.set('folder', folder);
+      if (docPath) params.set('doc', docPath);
+      const query = params.toString();
+      const newUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname;
+      history.pushState({ folder, docPath }, '', newUrl);
+    }
+
+    function applyStateFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      currentFolder = params.get('folder') || '';
+      const docPath = params.get('doc') || '';
+
+      renderAll();
+
+      if (docPath) {
+        const found = docs.find(d => getRawPath(d) === docPath);
+        if (found) {
+          openPdf(`./pdfs/${encodePath(docPath)}`, found.title, docPath, false);
+          return;
+        }
+      }
+      closePreview(false);
+    }
+
     async function loadDocs() {
       try {
         const res = await fetch(`./data.json?t=${Date.now()}`);
         if (!res.ok) throw new Error();
         docs = await res.json();
-        renderAll();
+        applyStateFromUrl();
       } catch {
         docListEl.replaceChildren();
         const p = document.createElement('p');
@@ -218,10 +247,11 @@
       pdfViewer.appendChild(div);
     }
 
-    async function openPdf(url, title) {
+    async function openPdf(url, title, docPath, pushHistory = true) {
+      if (pushHistory) updateUrl(currentFolder, docPath);
+
       const currentToken = ++renderToken;
       modalTitle.textContent = title;
-      openTab.href = url;
       modal.classList.add('open');
       document.body.style.overflow = 'hidden';
       setViewerMessage('Đang tải tài liệu...');
@@ -244,12 +274,15 @@
         }
       } catch {
         if (currentToken === renderToken) {
-          setViewerMessage('Không tải được PDF. Hãy bấm nút "Tải / Mở gốc" ở góc trên.');
+          setViewerMessage('Không tải được PDF. Vui lòng thử lại hoặc dùng nút Tải về.');
         }
       }
     }
 
-    function closePreview() {
+    function closePreview(pushHistory = true) {
+      if (pushHistory && modal.classList.contains('open')) {
+        updateUrl(currentFolder, '');
+      }
       renderToken++;
       modal.classList.remove('open');
       document.body.style.overflow = '';
@@ -295,6 +328,7 @@
         btn.append(icon, title, sub);
         btn.addEventListener('click', () => {
           currentFolder = name;
+          updateUrl(currentFolder, '');
           renderAll();
           window.scrollTo({ top: 0, behavior: 'smooth' });
         });
@@ -315,6 +349,7 @@
       backBtn.textContent = '← Tất cả thư mục';
       backBtn.addEventListener('click', () => {
         currentFolder = '';
+        updateUrl('', '');
         renderAll();
       });
 
@@ -390,7 +425,7 @@
       }
 
       filtered.forEach(doc => {
-        const rawPath = doc.path || doc.filename || '';
+        const rawPath = getRawPath(doc);
         const fileUrl = `./pdfs/${encodePath(rawPath)}`;
         const card = document.createElement('article');
         card.className = 'card';
@@ -426,7 +461,7 @@
         const viewBtn = document.createElement('button');
         viewBtn.className = 'btn btn-view';
         viewBtn.textContent = 'Xem';
-        viewBtn.addEventListener('click', () => openPdf(fileUrl, doc.title));
+        viewBtn.addEventListener('click', () => openPdf(fileUrl, doc.title, rawPath, true));
 
         const dlLink = document.createElement('a');
         dlLink.className = 'btn btn-dl';
@@ -450,11 +485,13 @@
     document.getElementById('homeBtn').addEventListener('click', () => {
       currentFolder = '';
       searchEl.value = '';
+      updateUrl('', '');
       renderAll();
     });
-    document.getElementById('closeModal').addEventListener('click', closePreview);
-    modal.addEventListener('click', (e) => { if (e.target === modal) closePreview(); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+    document.getElementById('closeModal').addEventListener('click', () => closePreview(true));
+    modal.addEventListener('click', (e) => { if (e.target === modal) closePreview(true); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(true); });
+    window.addEventListener('popstate', applyStateFromUrl);
     searchEl.addEventListener('input', renderAll);
 
     loadDocs();
