@@ -79,14 +79,15 @@ async function loadDocs() {
   }
 }
 
-async function getItemDetail(id) {
-  if (itemCache.has(id)) return itemCache.get(id);
-  const res = await fetch(`/api/docs?id=${id}&t=${Date.now()}`, {
+async function getItemDetail(id, action = 'view') {
+  const cacheKey = `${id}:${action}`;
+  if (itemCache.has(cacheKey)) return itemCache.get(cacheKey);
+  const res = await fetch(`/api/docs?id=${id}&action=${action}&t=${Date.now()}`, {
     headers: { 'x-app-client': 'web' }
   });
   if (!res.ok) throw new Error();
   const data = await res.json();
-  itemCache.set(id, data);
+  itemCache.set(cacheKey, data);
   return data;
 }
 
@@ -148,7 +149,7 @@ async function openDoc(doc, pushHistory = true) {
   setViewerMessage('Đang tải tài liệu...');
 
   try {
-    const info = await getItemDetail(doc.id);
+    const info = await getItemDetail(doc.id, 'view');
     if (currentToken !== renderToken) return;
 
     if (info.kind === 'youtube' || info.kind === 'drive') {
@@ -165,7 +166,12 @@ async function openDoc(doc, pushHistory = true) {
 
 async function renderPdfPages(url, currentToken) {
   try {
-    const pdf = await pdfjsLib.getDocument(url).promise;
+    const loadingTask = pdfjsLib.getDocument({
+      url,
+      disableAutoFetch: true,
+      disableStream: false
+    });
+    const pdf = await loadingTask.promise;
     if (currentToken !== renderToken) return;
     pdfViewer.replaceChildren();
 
@@ -368,9 +374,9 @@ async function handleDownload(doc, btn) {
   btn.textContent = 'Đang tải...';
 
   try {
-    const info = await getItemDetail(doc.id);
-    if (info.kind === 'drive') {
-      window.open(info.downloadUrl, '_blank', 'noopener,noreferrer');
+    const info = await getItemDetail(doc.id, 'download');
+    if (info.kind === 'drive' || info.kind === 'r2') {
+      window.open(info.downloadUrl || info.fileUrl, '_blank', 'noopener,noreferrer');
       return;
     }
 
@@ -467,7 +473,7 @@ function renderDocs(subfolderCount) {
     viewBtn.textContent = doc.isVideo ? 'Xem video' : 'Xem';
     viewBtn.addEventListener('click', () => openDoc(doc, true));
 
-    if (doc.kind === 'youtube') {
+    if (doc.kind === 'youtube' || doc.noDownload) {
       viewBtn.style.gridColumn = '1 / -1';
       actions.append(viewBtn);
     } else {
@@ -497,10 +503,4 @@ document.getElementById('homeBtn').addEventListener('click', () => {
   updateUrl('', '');
   renderAll();
 });
-document.getElementById('closeModal').addEventListener('click', () => closePreview(true));
-modal.addEventListener('click', (e) => { if (e.target === modal) closePreview(true); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(true); });
-window.addEventListener('popstate', applyStateFromUrl);
-searchEl.addEventListener('input', renderAll);
-
-loadDocs();
+document.getElementById('closeModal').addEventListener('click', ()
