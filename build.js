@@ -7,39 +7,49 @@ const ROOT = __dirname;
 const DIST = path.join(ROOT, 'dist');
 const BUILD_ID = Date.now().toString(36);
 
-// Xóa bản build cũ và tạo thư mục dist mới
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(DIST, { recursive: true });
 
-// 1. Làm rối app.js (tắt sourceMap, giữ ổn định cho PDF.js và di động)
-const rawJs = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+// Bọc IIFE để toàn bộ tên hàm/biến bị đổi thành mã hex, không để lộ tên gốc
+const rawJs = `(() => {\n${fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')}\n})();`;
+
 const obfuscatedJs = JavaScriptObfuscator.obfuscate(rawJs, {
   compact: true,
   controlFlowFlattening: true,
-  controlFlowFlatteningThreshold: 0.4,
-  deadCodeInjection: false,
-  debugProtection: false,
+  controlFlowFlatteningThreshold: 0.75,
+  deadCodeInjection: true,
+  deadCodeInjectionThreshold: 0.4,
+  debugProtection: true,
+  debugProtectionInterval: 2000,
   disableConsoleOutput: true,
+  domainLock: ['libraryen.vercel.app'],
+  domainLockRedirectUrl: 'about:blank',
   identifierNamesGenerator: 'hexadecimal',
+  numbersToExpressions: true,
   renameGlobals: false,
-  selfDefending: false,
+  selfDefending: true,
   simplify: true,
   splitStrings: true,
-  splitStringsChunkLength: 8,
+  splitStringsChunkLength: 4,
   stringArray: true,
   stringArrayCallsTransform: true,
-  stringArrayEncoding: ['base64'],
+  stringArrayCallsTransformThreshold: 1,
+  stringArrayEncoding: ['rc4'],
+  stringArrayIndexShift: true,
   stringArrayRotate: true,
   stringArrayShuffle: true,
-  stringArrayThreshold: 0.75,
-  transformObjectKeys: false,
-  unicodeEscapeSequence: false,
+  stringArrayWrappersCount: 3,
+  stringArrayWrappersChainedCalls: true,
+  stringArrayWrappersParametersMaxCount: 4,
+  stringArrayWrappersType: 'function',
+  stringArrayThreshold: 1,
+  transformObjectKeys: true,
+  unicodeEscapeSequence: true,
   sourceMap: false
 }).getObfuscatedCode();
 
 fs.writeFileSync(path.join(DIST, 'app.js'), obfuscatedJs, 'utf8');
 
-// 2. Nén gọn style.css
 const rawCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
 const minCss = new CleanCSS({ level: 2 }).minify(rawCss);
 if (minCss.errors && minCss.errors.length) {
@@ -47,7 +57,6 @@ if (minCss.errors && minCss.errors.length) {
 }
 fs.writeFileSync(path.join(DIST, 'style.css'), minCss.styles, 'utf8');
 
-// 3. Nén nhẹ index.html và tự gắn ?v=... để trình duyệt không dính cache cũ
 let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 html = html
   .replace(/<!--[\s\S]*?-->/g, '')
@@ -60,7 +69,6 @@ html = html
 
 fs.writeFileSync(path.join(DIST, 'index.html'), html, 'utf8');
 
-// 4. Sao chép các thư mục và file tĩnh cần thiết (không copy README, build.js, package.json)
 for (const dir of ['covers', 'pdfs']) {
   const srcDir = path.join(ROOT, dir);
   if (fs.existsSync(srcDir)) {
@@ -75,4 +83,4 @@ for (const file of ['favicon.ico', 'favicon.png', 'favicon.svg', 'robots.txt']) 
   }
 }
 
-console.log(`Build thành công (v=${BUILD_ID}) -> dist/`);
+console.log(`Hardcore build xong (v=${BUILD_ID}) -> dist/`);
