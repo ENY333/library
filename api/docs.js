@@ -17,6 +17,9 @@ function extractYoutubeId(url) {
 
 function parseMedia(doc) {
   const raw = doc.path || doc.filename || '';
+  if (raw.startsWith('r2://')) {
+    return { kind: 'r2', key: raw.slice(5), raw };
+  }
   const ytId = extractYoutubeId(raw);
   if (ytId) return { kind: 'youtube', id: ytId, raw };
   const driveId = extractDriveId(raw);
@@ -42,9 +45,28 @@ module.exports = function handler(req, res) {
     if (!Number.isInteger(idx) || idx < 0 || idx >= docs.length) {
       return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
     }
+
     const doc = docs[idx];
     const media = parseMedia(doc);
     const isVideo = media.kind === 'youtube' || (media.kind === 'drive' && doc.type === 'video');
+    const action = req.query.action === 'download' ? 'download' : 'view';
+
+    if (media.kind === 'r2') {
+      if (action === 'download' && doc.noDownload) {
+        return res.status(403).json({ error: 'Tài liệu này không cho phép tải về.' });
+      }
+      const r2Base = (process.env.R2_PUBLIC_URL || '').replace(/\/+$/, '');
+      if (!r2Base) {
+        return res.status(500).json({ error: 'Chưa cấu hình R2_PUBLIC_URL trên Vercel.' });
+      }
+      const encodedKey = media.key.split('/').map(encodeURIComponent).join('/');
+      return res.status(200).json({
+        kind: 'r2',
+        isVideo: false,
+        fileUrl: `${r2Base}/${encodedKey}`,
+        filename: media.key.split('/').pop() || 'tai-lieu.pdf'
+      });
+    }
 
     if (media.kind === 'youtube') {
       return res.status(200).json({
@@ -53,6 +75,7 @@ module.exports = function handler(req, res) {
         embedUrl: `https://www.youtube-nocookie.com/embed/${media.id}?rel=0`
       });
     }
+
     if (media.kind === 'drive') {
       return res.status(200).json({
         kind: 'drive',
@@ -61,6 +84,7 @@ module.exports = function handler(req, res) {
         downloadUrl: `https://drive.google.com/uc?export=download&id=${media.id}`
       });
     }
+
     const encodedPath = media.raw.split('/').map(encodeURIComponent).join('/');
     return res.status(200).json({
       kind: 'pdf',
@@ -84,7 +108,8 @@ module.exports = function handler(req, res) {
         : '',
       date: doc.date || '',
       kind: media.kind,
-      isVideo
+      isVideo,
+      noDownload: Boolean(doc.noDownload)
     };
   });
 
