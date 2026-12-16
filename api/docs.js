@@ -3,6 +3,8 @@ const rawDocs = require('./_data.json');
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 120;
+const VIEW_TOKEN_TTL_SEC = 30 * 60;     // Link xem sống 30 phút
+const DOWNLOAD_TOKEN_TTL_SEC = 3 * 60;  // Link tải sống 3 phút
 const rateBucket = new Map();
 
 function encodePathSegments(p) {
@@ -11,6 +13,39 @@ function encodePathSegments(p) {
     .filter(Boolean)
     .map(encodeURIComponent)
     .join('/');
+}
+
+function toBase64Url(input) {
+  return Buffer.from(input, 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function buildSignedR2Url(workerBase, secret, key, filename, isDownload) {
+  const ttl = isDownload ? DOWNLOAD_TOKEN_TTL_SEC : VIEW_TOKEN_TTL_SEC;
+  const exp = Math.floor(Date.now() / 1000) + ttl;
+  const payload = {
+    k: key,
+    d: isDownload ? 1 : 0,
+    e: exp
+  };
+  if (isDownload && filename) payload.f = filename;
+
+  const p = toBase64Url(JSON.stringify(payload));
+  const s = crypto
+    .createHmac('sha256', secret)
+    .update(p)
+    .digest('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+
+  return {
+    url: `${workerBase}/f?p=${encodeURIComponent(p)}&s=${encodeURIComponent(s)}`,
+    expiresAt: exp * 1000
+  };
 }
 
 function extractYoutubeId(url) {
@@ -139,7 +174,6 @@ module.exports = function handler(req, res) {
   const hasIdParam = Object.prototype.hasOwnProperty.call(query, 'id');
   const hasActionParam = Object.prototype.hasOwnProperty.call(query, 'action');
 
-  // Trả danh sách toàn bộ tài liệu (ẩn đường dẫn gốc)
   if (!hasIdParam) {
     if (hasActionParam) {
       return sendError(res, 400, 'Thiếu tham số id cho hành động yêu cầu.');
@@ -150,7 +184,6 @@ module.exports = function handler(req, res) {
     );
   }
 
-  // Kiểm tra chặt đầu vào id & action
   const rawId = Array.isArray(query.id) ? '' : String(query.id ?? '').trim();
   if (!rawId) {
     return sendError(res, 400, 'Tham số id không được để trống.');
@@ -169,7 +202,6 @@ module.exports = function handler(req, res) {
     return sendError(res, 404, 'Không tìm thấy tài liệu.');
   }
 
-  // Chốt chặn cấm tải đồng nhất cho mọi loại tài liệu
   if (action === 'download' && doc.noDownload) {
     return sendError(res, 403, 'Tài liệu này không hỗ trợ tải về.');
   }
@@ -201,26 +233,32 @@ module.exports = function handler(req, res) {
   }
 
   if (doc.kind === 'r2') {
-    const r2Base = String(process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
-    if (!r2Base) {
-      return sendError(res, 500, 'Máy chủ chưa cấu hình biến môi trường R2_PUBLIC_URL.');
+    const workerBase = String(process.env.R2_WORKER_URL || '').trim().replace(/\/+$/, '');
+    const secret = String(process.env.R2_SIGNING_SECRET || '').trim();
+    if (!workerBase || !secret) {
+      return sendError(res, 500, 'Máy chủ chưa cấu hình R2_WORKER_URL hoặc R2_SIGNING_SECRET.');
     }
+
     const key = doc.rawPath.slice('r2://'.length).replace(/^\/+/, '');
     if (!key || key.includes('..')) {
       return sendError(res, 500, 'Đường dẫn tệp trên R2 không hợp lệ.');
     }
-    const fileUrl = `${r2Base}/${encodePathSegments(key)}`;
+
     const filename = key.split('/').pop() || 'tai-lieu.pdf';
-    setSuccessCache(res);
+    const isDownload = action === 'download';
+    const signed = buildSignedR2Url(workerBase, secret, key, filename, isDownload);
+
+    // Không cache token ký ở CDN để tránh trả về link sắp hết hạn
+    res.setHeader('Cache-Control', 'private, no-store');
     return res.status(200).json({
       kind: 'r2',
-      fileUrl,
-      downloadUrl: fileUrl,
-      filename
+      fileUrl: isDownload ? undefined : signed.url,
+      downloadUrl: isDownload ? signed.url : undefined,
+      filename,
+      expiresAt: signed.expiresAt
     });
   }
 
-  // PDF nội bộ trong thư mục pdfs/
   const cleaned = doc.rawPath.replace(/^(\.\/|\/)+/, '');
   if (!cleaned || cleaned.includes('..')) {
     return sendError(res, 500, 'Đường dẫn tệp nội bộ không hợp lệ.');
