@@ -1,7 +1,9 @@
 {
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
   "functions": {
     "api/docs.js": {
-      "excludeFiles": "{pdfs/**,covers/**,library-main/**}"
+      "excludeFiles": "{dist/**,pdfs/**,covers/**,library-main/**}"
     }
   }
 }
