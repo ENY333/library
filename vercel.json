@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/docs.js": {
+      "excludeFiles": "{pdfs/**,covers/**,library-main/**}"
+    }
+  }
+}
