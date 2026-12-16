@@ -11,7 +11,6 @@ async function build() {
   fs.rmSync(DIST, { recursive: true, force: true });
   fs.mkdirSync(DIST, { recursive: true });
 
-  // Bọc IIFE để giấu sạch tên hàm/biến nội bộ mà không làm hỏng pdfjsLib
   const rawJs = `(() => {\n${fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')}\n})();`;
 
   const result = await JsConfuser.obfuscate(rawJs, {
@@ -23,7 +22,7 @@ async function build() {
     identifierGenerator: 'randomized',
     globalConcealing: true,
     stringConcealing: true,
-    stringCompression: true,
+    stringEncoding: true,
     stringSplitting: 0.5,
     controlFlowFlattening: 0.75,
     dispatcher: 0.75,
@@ -42,7 +41,6 @@ async function build() {
   const obfuscatedJs = typeof result === 'string' ? result : result.code;
   fs.writeFileSync(path.join(DIST, 'app.js'), obfuscatedJs, 'utf8');
 
-  // Nén gọn style.css
   const rawCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   const minCss = new CleanCSS({ level: 2 }).minify(rawCss);
   if (minCss.errors && minCss.errors.length) {
@@ -50,7 +48,6 @@ async function build() {
   }
   fs.writeFileSync(path.join(DIST, 'style.css'), minCss.styles, 'utf8');
 
-  // Nén nhẹ index.html và gắn ?v=... chống cache cũ
   let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   html = html
     .replace(/<!--[\s\S]*?-->/g, '')
@@ -63,7 +60,6 @@ async function build() {
 
   fs.writeFileSync(path.join(DIST, 'index.html'), html, 'utf8');
 
-  // Copy tài nguyên tĩnh cần thiết
   for (const dir of ['covers', 'pdfs']) {
     const srcDir = path.join(ROOT, dir);
     if (fs.existsSync(srcDir)) {
