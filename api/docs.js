@@ -1,117 +1,238 @@
-const docs = require('./_data.json');
+const crypto = require('crypto');
+const rawDocs = require('./_data.json');
 
-function extractDriveId(url) {
-  if (!url) return null;
-  const m1 = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (m1) return m1[1];
-  const m2 = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (m2) return m2[1];
-  return null;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX = 120;
+const rateBucket = new Map();
+
+function encodePathSegments(p) {
+  return String(p || '')
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/');
 }
 
 function extractYoutubeId(url) {
-  if (!url) return null;
-  const m = url.match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  const m = String(url || '').match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/
+  );
   return m ? m[1] : null;
 }
 
-function parseMedia(doc) {
-  const raw = doc.path || doc.filename || '';
-  if (raw.startsWith('r2://')) {
-    return { kind: 'r2', key: raw.slice(5), raw };
+function extractDriveId(url) {
+  const str = String(url || '');
+  const m =
+    str.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/) ||
+    str.match(/drive\.google\.com\/(?:open|uc)\?[^#]*id=([A-Za-z0-9_-]+)/);
+  return m ? m[1] : null;
+}
+
+function detectKind(rawPath) {
+  const p = String(rawPath || '').trim();
+  if (p.startsWith('r2://')) return 'r2';
+  if (extractYoutubeId(p)) return 'youtube';
+  if (extractDriveId(p)) return 'drive';
+  return 'local';
+}
+
+function makeStableId(item, usedIds) {
+  if (item.id !== undefined && item.id !== null && String(item.id).trim() !== '') {
+    const explicit = String(item.id).trim();
+    usedIds.add(explicit);
+    return explicit;
   }
-  const ytId = extractYoutubeId(raw);
-  if (ytId) return { kind: 'youtube', id: ytId, raw };
-  const driveId = extractDriveId(raw);
-  if (driveId) return { kind: 'drive', id: driveId, raw };
-  return { kind: 'pdf', id: null, raw };
+
+  const seed = `${item.path || ''}|${item.folder || ''}|${item.title || ''}`;
+  const base = 'doc_' + crypto.createHash('sha256').update(seed).digest('hex').slice(0, 10);
+  let candidate = base;
+  let suffix = 2;
+  while (usedIds.has(candidate)) {
+    candidate = `${base}_${suffix++}`;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
+
+function prepareCatalog(list) {
+  const usedIds = new Set();
+  const catalog = [];
+  const byId = new Map();
+
+  for (const item of Array.isArray(list) ? list : []) {
+    const rawPath = String(item.path || '').trim();
+    const kind = detectKind(rawPath);
+    const id = makeStableId(item, usedIds);
+    const ytId = kind === 'youtube' ? extractYoutubeId(rawPath) : null;
+    const isVideo = kind === 'youtube' || String(item.type || '').toLowerCase() === 'video';
+    const noDownload = Boolean(item.noDownload) || kind === 'youtube';
+
+    const record = {
+      id,
+      title: item.title || '',
+      description: item.description || '',
+      folder: item.folder || '',
+      date: item.date || '',
+      cover: item.cover || '',
+      autoThumb: ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '',
+      kind,
+      isVideo,
+      noDownload,
+      rawPath
+    };
+
+    catalog.push(record);
+    byId.set(id, record);
+  }
+
+  return { catalog, byId };
+}
+
+const { catalog: DOCS, byId: DOCS_BY_ID } = prepareCatalog(rawDocs);
+
+function checkRateLimit(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  const ip = (Array.isArray(fwd) ? fwd[0] : String(fwd || '')).split(',')[0].trim() || 'unknown';
+  const now = Date.now();
+
+  if (rateBucket.size > 1000) {
+    for (const [key, entry] of rateBucket) {
+      if (now > entry.resetAt) rateBucket.delete(key);
+    }
+  }
+
+  const current = rateBucket.get(ip);
+  if (!current || now > current.resetAt) {
+    rateBucket.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+
+  current.count += 1;
+  return current.count <= RATE_LIMIT_MAX;
+}
+
+function sendError(res, status, message) {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(status).json({ error: message });
+}
+
+function setSuccessCache(res) {
+  res.setHeader('Vary', 'x-app-client');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
 }
 
 module.exports = function handler(req, res) {
   if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method Not Allowed' });
+    res.setHeader('Allow', 'GET');
+    return sendError(res, 405, 'Phương thức không được hỗ trợ.');
   }
 
-  const isFromApp = req.headers['x-app-client'] === 'web';
-  const fetchDest = req.headers['sec-fetch-dest'];
-  if (!isFromApp || fetchDest === 'document') {
-    return res.status(403).json({ error: 'Truy cập bị từ chối.' });
+  if (req.headers['x-app-client'] !== 'web') {
+    return sendError(res, 403, 'Truy cập không hợp lệ.');
   }
 
-  res.setHeader('Cache-Control', 'no-store');
+  if (!checkRateLimit(req)) {
+    return sendError(res, 429, 'Quá nhiều yêu cầu, vui lòng thử lại sau ít phút.');
+  }
 
-  if (req.query && req.query.id !== undefined) {
-    const idx = Number(req.query.id);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= docs.length) {
-      return res.status(404).json({ error: 'Không tìm thấy tài liệu.' });
+  const query = req.query || {};
+  const hasIdParam = Object.prototype.hasOwnProperty.call(query, 'id');
+  const hasActionParam = Object.prototype.hasOwnProperty.call(query, 'action');
+
+  // Trả danh sách toàn bộ tài liệu (ẩn đường dẫn gốc)
+  if (!hasIdParam) {
+    if (hasActionParam) {
+      return sendError(res, 400, 'Thiếu tham số id cho hành động yêu cầu.');
     }
+    setSuccessCache(res);
+    return res.status(200).json(
+      DOCS.map(({ rawPath, ...publicFields }) => publicFields)
+    );
+  }
 
-    const doc = docs[idx];
-    const media = parseMedia(doc);
-    const isVideo = media.kind === 'youtube' || (media.kind === 'drive' && doc.type === 'video');
-    const action = req.query.action === 'download' ? 'download' : 'view';
+  // Kiểm tra chặt đầu vào id & action
+  const rawId = Array.isArray(query.id) ? '' : String(query.id ?? '').trim();
+  if (!rawId) {
+    return sendError(res, 400, 'Tham số id không được để trống.');
+  }
 
-    if (media.kind === 'r2') {
-      if (action === 'download' && doc.noDownload) {
-        return res.status(403).json({ error: 'Tài liệu này không cho phép tải về.' });
-      }
-      const r2Base = (process.env.R2_PUBLIC_URL || '').replace(/\/+$/, '');
-      if (!r2Base) {
-        return res.status(500).json({ error: 'Chưa cấu hình R2_PUBLIC_URL trên Vercel.' });
-      }
-      const encodedKey = media.key.split('/').map(encodeURIComponent).join('/');
-      return res.status(200).json({
-        kind: 'r2',
-        isVideo: false,
-        fileUrl: `${r2Base}/${encodedKey}`,
-        filename: media.key.split('/').pop() || 'tai-lieu.pdf'
-      });
-    }
+  const action = hasActionParam
+    ? (Array.isArray(query.action) ? '' : String(query.action ?? '').trim())
+    : 'view';
 
-    if (media.kind === 'youtube') {
-      return res.status(200).json({
-        kind: 'youtube',
-        isVideo: true,
-        embedUrl: `https://www.youtube-nocookie.com/embed/${media.id}?rel=0`
-      });
-    }
+  if (action !== 'view' && action !== 'download') {
+    return sendError(res, 400, 'Tham số action chỉ chấp nhận view hoặc download.');
+  }
 
-    if (media.kind === 'drive') {
-      return res.status(200).json({
-        kind: 'drive',
-        isVideo,
-        embedUrl: `https://drive.google.com/file/d/${media.id}/preview`,
-        downloadUrl: `https://drive.google.com/uc?export=download&id=${media.id}`
-      });
-    }
+  const doc = DOCS_BY_ID.get(rawId);
+  if (!doc) {
+    return sendError(res, 404, 'Không tìm thấy tài liệu.');
+  }
 
-    const encodedPath = media.raw.split('/').map(encodeURIComponent).join('/');
+  // Chốt chặn cấm tải đồng nhất cho mọi loại tài liệu
+  if (action === 'download' && doc.noDownload) {
+    return sendError(res, 403, 'Tài liệu này không hỗ trợ tải về.');
+  }
+
+  if (doc.kind === 'youtube') {
+    const ytId = extractYoutubeId(doc.rawPath);
+    if (!ytId) return sendError(res, 500, 'Đường dẫn YouTube không hợp lệ.');
+    setSuccessCache(res);
     return res.status(200).json({
-      kind: 'pdf',
-      isVideo: false,
-      fileUrl: `./pdfs/${encodedPath}`,
-      filename: media.raw.split('/').pop() || 'tai-lieu.pdf'
+      kind: 'youtube',
+      embedUrl: `https://www.youtube.com/embed/${ytId}`
     });
   }
 
-  const safeList = docs.map((doc, idx) => {
-    const media = parseMedia(doc);
-    const isVideo = media.kind === 'youtube' || (media.kind === 'drive' && doc.type === 'video');
-    return {
-      id: idx,
-      title: doc.title || '',
-      folder: doc.folder || '',
-      description: doc.description || '',
-      cover: doc.cover || '',
-      autoThumb: !doc.cover && media.kind === 'youtube'
-        ? `https://i.ytimg.com/vi/${media.id}/hqdefault.jpg`
-        : '',
-      date: doc.date || '',
-      kind: media.kind,
-      isVideo,
-      noDownload: Boolean(doc.noDownload)
-    };
-  });
+  if (doc.kind === 'drive') {
+    const driveId = extractDriveId(doc.rawPath);
+    if (!driveId) return sendError(res, 500, 'Đường dẫn Google Drive không hợp lệ.');
+    setSuccessCache(res);
+    if (action === 'download') {
+      return res.status(200).json({
+        kind: 'drive',
+        downloadUrl: `https://drive.google.com/uc?export=download&id=${driveId}`
+      });
+    }
+    return res.status(200).json({
+      kind: 'drive',
+      embedUrl: `https://drive.google.com/file/d/${driveId}/preview`
+    });
+  }
 
-  return res.status(200).json(safeList);
+  if (doc.kind === 'r2') {
+    const r2Base = String(process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+    if (!r2Base) {
+      return sendError(res, 500, 'Máy chủ chưa cấu hình biến môi trường R2_PUBLIC_URL.');
+    }
+    const key = doc.rawPath.slice('r2://'.length).replace(/^\/+/, '');
+    if (!key || key.includes('..')) {
+      return sendError(res, 500, 'Đường dẫn tệp trên R2 không hợp lệ.');
+    }
+    const fileUrl = `${r2Base}/${encodePathSegments(key)}`;
+    const filename = key.split('/').pop() || 'tai-lieu.pdf';
+    setSuccessCache(res);
+    return res.status(200).json({
+      kind: 'r2',
+      fileUrl,
+      downloadUrl: fileUrl,
+      filename
+    });
+  }
+
+  // PDF nội bộ trong thư mục pdfs/
+  const cleaned = doc.rawPath.replace(/^(\.\/|\/)+/, '');
+  if (!cleaned || cleaned.includes('..')) {
+    return sendError(res, 500, 'Đường dẫn tệp nội bộ không hợp lệ.');
+  }
+  const normalizedPath = cleaned.startsWith('pdfs/') ? cleaned : `pdfs/${cleaned}`;
+  const fileUrl = `/${encodePathSegments(normalizedPath)}`;
+  const filename = cleaned.split('/').pop() || 'tai-lieu.pdf';
+
+  setSuccessCache(res);
+  return res.status(200).json({
+    kind: 'local',
+    fileUrl,
+    filename
+  });
 };
