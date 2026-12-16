@@ -164,9 +164,13 @@ section {
 
 .thumb-wrap {
   position: relative;
-  height: 150px;
-  background: #27272a;
+  height: 220px;
+  background: #111318;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
 }
 
 .thumb-img {
