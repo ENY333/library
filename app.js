@@ -95,7 +95,9 @@ function applyStateFromUrl() {
 
 async function loadDocs() {
   try {
-    const res = await fetch(`/api/docs?t=${Date.now()}`);
+    const res = await fetch(`/api/docs?t=${Date.now()}`, {
+      headers: { 'x-app-client': 'web' }
+    });
     if (!res.ok) throw new Error();
     docs = await res.json();
     applyStateFromUrl();
