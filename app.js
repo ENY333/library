@@ -214,6 +214,7 @@ async function renderSinglePage(pdf, pageNum, slot, baseScale, currentToken) {
 
 async function renderPdfPages(url, currentToken) {
   try {
+    let isReady = false;
     const loadingTask = pdfjsLib.getDocument({
       url,
       disableAutoFetch: true,
@@ -223,7 +224,7 @@ async function renderPdfPages(url, currentToken) {
     currentLoadingTask = loadingTask;
 
     loadingTask.onProgress = ({ loaded, total }) => {
-      if (currentToken !== renderToken) return;
+      if (isReady || currentToken !== renderToken) return;
       if (total > 0) {
         if (loaded >= total) {
           setViewerMessage('Đã tải xong dữ liệu, đang dựng trang 1...');
@@ -239,6 +240,9 @@ async function renderPdfPages(url, currentToken) {
 
     const pdf = await loadingTask.promise;
     if (currentToken !== renderToken) return;
+
+    isReady = true;
+    loadingTask.onProgress = null;
 
     setViewerMessage('Đang dựng trang 1...');
     const baseScale = window.innerWidth <= 600 ? 1.4 : 1.8;
