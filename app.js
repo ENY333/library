@@ -503,4 +503,10 @@ document.getElementById('homeBtn').addEventListener('click', () => {
   updateUrl('', '');
   renderAll();
 });
-document.getElementById('closeModal').addEventListener('click', ()
+document.getElementById('closeModal').addEventListener('click', () => closePreview(true));
+modal.addEventListener('click', (e) => { if (e.target === modal) closePreview(true); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(true); });
+window.addEventListener('popstate', applyStateFromUrl);
+searchEl.addEventListener('input', renderAll);
+
+loadDocs();
