@@ -11,11 +11,15 @@ async function build() {
   fs.rmSync(DIST, { recursive: true, force: true });
   fs.mkdirSync(DIST, { recursive: true });
 
-  const rawJs = `(() => {\n${fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')}\n})();`;
+  // Khóa tên miền an toàn (không dùng vòng lặp treo tab) rồi bọc IIFE để làm rối toàn bộ
+  const rawJs = `(() => {
+if (!/(^|\\.)libraryen\\.vercel\\.app$/i.test(location.hostname)) return;
+${fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8')}
+})();`;
 
   const result = await JsConfuser.obfuscate(rawJs, {
     target: 'browser',
-    preset: 'high',
+    preset: 'medium',
     compact: true,
     renameVariables: true,
     renameGlobals: false,
@@ -24,18 +28,12 @@ async function build() {
     stringConcealing: true,
     stringEncoding: true,
     stringSplitting: 0.5,
-    controlFlowFlattening: 0.75,
-    dispatcher: 0.75,
-    opaquePredicates: 0.75,
-    deadCode: 0.35,
+    controlFlowFlattening: 0.3,
+    dispatcher: 0.5,
+    opaquePredicates: 0.4,
+    deadCode: 0.1,
     movedDeclarations: true,
-    objectExtraction: true,
-    lock: {
-      selfDefending: true,
-      antiDebug: true,
-      integrity: true,
-      domainLock: [/libraryen\.vercel\.app/i]
-    }
+    objectExtraction: true
   });
 
   const obfuscatedJs = typeof result === 'string' ? result : result.code;
