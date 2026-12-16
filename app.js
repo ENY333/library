@@ -4,6 +4,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
 let docs = [];
 let currentFolder = '';
 let renderToken = 0;
+const itemCache = new Map();
 
 const searchEl = document.getElementById('search');
 const breadcrumbEl = document.getElementById('breadcrumb');
@@ -35,56 +36,24 @@ function normalizeFolder(f) {
     .join('/');
 }
 
-function getRawPath(doc) {
-  return doc.path || doc.filename || '';
-}
-
-function extractDriveId(url) {
-  if (!url) return null;
-  const m1 = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (m1) return m1[1];
-  const m2 = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (m2) return m2[1];
-  return null;
-}
-
-function extractYoutubeId(url) {
-  if (!url) return null;
-  const m = url.match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  return m ? m[1] : null;
-}
-
-function getMediaInfo(doc) {
-  const rawPath = getRawPath(doc);
-  const ytId = extractYoutubeId(rawPath);
-  if (ytId) return { kind: 'youtube', id: ytId, rawPath };
-  const driveId = extractDriveId(rawPath);
-  if (driveId) return { kind: 'drive', id: driveId, rawPath };
-  return { kind: 'pdf', id: null, rawPath };
-}
-
-function isVideoItem(doc, media) {
-  return media.kind === 'youtube' || (media.kind === 'drive' && doc.type === 'video');
-}
-
-function updateUrl(folder, docPath) {
+function updateUrl(folder, docId) {
   const params = new URLSearchParams();
   if (folder) params.set('folder', folder);
-  if (docPath) params.set('doc', docPath);
+  if (docId !== '' && docId !== null && docId !== undefined) params.set('doc', String(docId));
   const query = params.toString();
   const newUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname;
-  history.pushState({ folder, docPath }, '', newUrl);
+  history.pushState({ folder, docId }, '', newUrl);
 }
 
 function applyStateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   currentFolder = normalizeFolder(params.get('folder') || '');
-  const docPath = params.get('doc') || '';
+  const docId = params.get('doc');
 
   renderAll();
 
-  if (docPath) {
-    const found = docs.find(d => getRawPath(d) === docPath);
+  if (docId !== null && docId !== '') {
+    const found = docs.find(d => String(d.id) === docId);
     if (found) {
       openDoc(found, false);
       return;
@@ -108,6 +77,17 @@ async function loadDocs() {
     p.textContent = 'Không tải được danh sách tài liệu.';
     docListEl.appendChild(p);
   }
+}
+
+async function getItemDetail(id) {
+  if (itemCache.has(id)) return itemCache.get(id);
+  const res = await fetch(`/api/docs?id=${id}&t=${Date.now()}`, {
+    headers: { 'x-app-client': 'web' }
+  });
+  if (!res.ok) throw new Error();
+  const data = await res.json();
+  itemCache.set(id, data);
+  return data;
 }
 
 function createFolderSvg() {
@@ -157,27 +137,33 @@ function setViewerMessage(text) {
   pdfViewer.appendChild(div);
 }
 
-function openDoc(doc, pushHistory = true) {
-  const media = getMediaInfo(doc);
-  if (media.kind === 'youtube') {
-    openEmbed(`https://www.youtube-nocookie.com/embed/${media.id}?rel=0`, doc.title, media.rawPath, pushHistory);
-  } else if (media.kind === 'drive') {
-    openEmbed(`https://drive.google.com/file/d/${media.id}/preview`, doc.title, media.rawPath, pushHistory);
-  } else {
-    openPdf(`./pdfs/${encodePath(media.rawPath)}`, doc.title, media.rawPath, pushHistory);
-  }
-}
-
-async function openPdf(url, title, docPath, pushHistory = true) {
-  if (pushHistory) updateUrl(currentFolder, docPath);
+async function openDoc(doc, pushHistory = true) {
+  if (pushHistory) updateUrl(currentFolder, doc.id);
 
   const currentToken = ++renderToken;
-  modalTitle.textContent = title;
-  pdfViewer.classList.remove('is-video');
+  modalTitle.textContent = doc.title;
+  pdfViewer.classList.remove('is-video', 'is-drive');
   modal.classList.add('open');
   document.body.style.overflow = 'hidden';
   setViewerMessage('Đang tải tài liệu...');
 
+  try {
+    const info = await getItemDetail(doc.id);
+    if (currentToken !== renderToken) return;
+
+    if (info.kind === 'youtube' || info.kind === 'drive') {
+      openEmbed(info.embedUrl, doc.title, info.kind === 'drive');
+    } else {
+      await renderPdfPages(info.fileUrl, currentToken);
+    }
+  } catch {
+    if (currentToken === renderToken) {
+      setViewerMessage('Không tải được tài liệu. Vui lòng thử lại.');
+    }
+  }
+}
+
+async function renderPdfPages(url, currentToken) {
   try {
     const pdf = await pdfjsLib.getDocument(url).promise;
     if (currentToken !== renderToken) return;
@@ -201,14 +187,9 @@ async function openPdf(url, title, docPath, pushHistory = true) {
   }
 }
 
-function openEmbed(embedUrl, title, docPath, pushHistory = true) {
-  if (pushHistory) updateUrl(currentFolder, docPath);
-
-  renderToken++;
-  modalTitle.textContent = title;
+function openEmbed(embedUrl, title, isDrive) {
   pdfViewer.classList.add('is-video');
-  modal.classList.add('open');
-  document.body.style.overflow = 'hidden';
+  if (isDrive) pdfViewer.classList.add('is-drive');
 
   pdfViewer.replaceChildren();
   const iframe = document.createElement('iframe');
@@ -226,7 +207,7 @@ function closePreview(pushHistory = true) {
   }
   renderToken++;
   modal.classList.remove('open');
-  pdfViewer.classList.remove('is-video');
+  pdfViewer.classList.remove('is-video', 'is-drive');
   document.body.style.overflow = '';
   pdfViewer.replaceChildren();
 }
@@ -338,8 +319,8 @@ function renderBreadcrumb() {
   });
 }
 
-function buildThumbnail(doc, media) {
-  const isVideo = isVideoItem(doc, media);
+function buildThumbnail(doc) {
+  const isVideo = Boolean(doc.isVideo);
   const wrap = document.createElement('div');
   wrap.className = 'thumb-wrap';
 
@@ -358,12 +339,7 @@ function buildThumbnail(doc, media) {
     return fb;
   };
 
-  let imgSrc = '';
-  if (doc.cover) {
-    imgSrc = `./covers/${encodePath(doc.cover)}`;
-  } else if (media.kind === 'youtube') {
-    imgSrc = `https://i.ytimg.com/vi/${media.id}/hqdefault.jpg`;
-  }
+  const imgSrc = doc.cover ? `./covers/${encodePath(doc.cover)}` : (doc.autoThumb || '');
 
   if (imgSrc) {
     const img = document.createElement('img');
@@ -386,20 +362,26 @@ function buildThumbnail(doc, media) {
   return wrap;
 }
 
-async function downloadPdf(url, filename, btn) {
+async function handleDownload(doc, btn) {
   const originalText = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Đang tải...';
 
   try {
-    const res = await fetch(url);
+    const info = await getItemDetail(doc.id);
+    if (info.kind === 'drive') {
+      window.open(info.downloadUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    const res = await fetch(info.fileUrl);
     if (!res.ok) throw new Error();
     const blob = await res.blob();
     const blobUrl = URL.createObjectURL(blob);
 
     const tempLink = document.createElement('a');
     tempLink.href = blobUrl;
-    tempLink.download = filename;
+    tempLink.download = info.filename;
     document.body.appendChild(tempLink);
     tempLink.click();
     tempLink.remove();
@@ -449,14 +431,10 @@ function renderDocs(subfolderCount) {
   }
 
   filtered.forEach(doc => {
-    const media = getMediaInfo(doc);
-    const isVideo = isVideoItem(doc, media);
-    const fileUrl = `./pdfs/${encodePath(media.rawPath)}`;
-
     const card = document.createElement('article');
     card.className = 'card';
 
-    card.appendChild(buildThumbnail(doc, media));
+    card.appendChild(buildThumbnail(doc));
 
     const body = document.createElement('div');
     body.className = 'card-body';
@@ -486,10 +464,10 @@ function renderDocs(subfolderCount) {
 
     const viewBtn = document.createElement('button');
     viewBtn.className = 'btn btn-view';
-    viewBtn.textContent = isVideo ? 'Xem video' : 'Xem';
+    viewBtn.textContent = doc.isVideo ? 'Xem video' : 'Xem';
     viewBtn.addEventListener('click', () => openDoc(doc, true));
 
-    if (media.kind === 'youtube') {
+    if (doc.kind === 'youtube') {
       viewBtn.style.gridColumn = '1 / -1';
       actions.append(viewBtn);
     } else {
@@ -497,14 +475,7 @@ function renderDocs(subfolderCount) {
       dlBtn.className = 'btn btn-dl';
       dlBtn.type = 'button';
       dlBtn.textContent = 'Tải về';
-      if (media.kind === 'drive') {
-        dlBtn.addEventListener('click', () => {
-          window.open(`https://drive.google.com/uc?export=download&id=${media.id}`, '_blank', 'noopener,noreferrer');
-        });
-      } else {
-        const downloadName = media.rawPath.split('/').pop() || 'tai-lieu.pdf';
-        dlBtn.addEventListener('click', () => downloadPdf(fileUrl, downloadName, dlBtn));
-      }
+      dlBtn.addEventListener('click', () => handleDownload(doc, dlBtn));
       actions.append(viewBtn, dlBtn);
     }
 
