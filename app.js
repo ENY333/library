@@ -475,10 +475,6 @@ function buildThumbnail(doc) {
     wrap.appendChild(makeFallback());
   }
 
-  const tag = document.createElement('span');
-  tag.className = isVideo ? 'thumb-pdf-tag thumb-video-tag' : 'thumb-pdf-tag';
-  tag.textContent = isVideo ? 'VIDEO' : 'PDF';
-  wrap.appendChild(tag);
   return wrap;
 }
 
