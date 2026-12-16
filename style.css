@@ -382,3 +382,18 @@ section {
   .modal-bar { border-radius: 0; border-left: none; border-right: none; }
   .pdf-viewer { border-radius: 0; padding: 8px; gap: 8px; }
 }
+
+.pdf-viewer.is-drive {
+  position: relative;
+}
+
+.pdf-viewer.is-drive::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 68px;
+  height: 68px;
+  z-index: 10;
+  background: transparent;
+}
