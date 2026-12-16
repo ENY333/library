@@ -95,7 +95,7 @@ function applyStateFromUrl() {
 
 async function loadDocs() {
   try {
-    const res = await fetch(`./data.json?t=${Date.now()}`);
+    const res = await fetch(`/api/docs?t=${Date.now()}`);
     if (!res.ok) throw new Error();
     docs = await res.json();
     applyStateFromUrl();
@@ -103,7 +103,7 @@ async function loadDocs() {
     docListEl.replaceChildren();
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'Không tải được danh sách tài liệu. Hãy kiểm tra lại file data.json.';
+    p.textContent = 'Không tải được danh sách tài liệu.';
     docListEl.appendChild(p);
   }
 }
