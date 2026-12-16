@@ -6,6 +6,9 @@ let currentFolder = '';
 let renderToken = 0;
 let pageObserver = null;
 let currentLoadingTask = null;
+let currentPdf = null;
+let lastFocusedEl = null;
+let inertEls = [];
 const itemCache = new Map();
 
 const searchEl = document.getElementById('search');
@@ -17,8 +20,49 @@ const docListEl = document.getElementById('docList');
 const modal = document.getElementById('modal');
 const pdfViewer = document.getElementById('pdfViewer');
 const modalTitle = document.getElementById('modalTitle');
+const closeModalBtn = document.getElementById('closeModal');
 
 const PALETTE = ['#0284c7', '#2563eb', '#0f766e', '#7c3aed', '#be123c', '#b45309', '#334155'];
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function fetchApiJson(url) {
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { 'x-app-client': 'web' }
+    });
+  } catch {
+    throw new ApiError(0, 'Không thể kết nối mạng. Vui lòng kiểm tra Internet và thử lại.');
+  }
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {}
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error || '');
+  }
+  return data;
+}
+
+function formatErrorMessage(err, fallback = 'Đã xảy ra lỗi. Vui lòng thử lại.') {
+  if (err instanceof ApiError) {
+    if (err.status === 0) return err.message;
+    if (err.status === 400) return err.message || 'Yêu cầu không hợp lệ (400).';
+    if (err.status === 403) return err.message || 'Bạn không có quyền truy cập hoặc tải tài liệu này (403).';
+    if (err.status === 404) return err.message || 'Không tìm thấy tài liệu (404).';
+    if (err.status === 429) return err.message || 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút (429).';
+    if (err.status >= 500) return err.message || 'Lỗi máy chủ (500). Vui lòng thử lại sau.';
+  }
+  return fallback;
+}
 
 function colorFor(text) {
   let hash = 0;
@@ -38,10 +82,61 @@ function normalizeFolder(f) {
     .join('/');
 }
 
+function normalizeText(str) {
+  return (str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getFocusableElements(container) {
+  const selector = [
+    'button:not([disabled])',
+    '[href]',
+    'input:not([disabled])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    'iframe',
+    '[tabindex]:not([tabindex="-1"])'
+  ].join(', ');
+
+  return Array.from(container.querySelectorAll(selector)).filter((el) => {
+    const style = window.getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  });
+}
+
+function setBackgroundInert(isInert) {
+  if (isInert) {
+    inertEls = [];
+    Array.from(document.body.children).forEach((el) => {
+      if (el !== modal && !el.inert) {
+        el.inert = true;
+        inertEls.push(el);
+      }
+    });
+  } else {
+    inertEls.forEach((el) => {
+      el.inert = false;
+    });
+    inertEls = [];
+  }
+}
+
 function cleanupPdf() {
   if (pageObserver) {
     pageObserver.disconnect();
     pageObserver = null;
+  }
+  if (currentPdf) {
+    const pdf = currentPdf;
+    currentPdf = null;
+    try {
+      pdf.destroy().catch(() => {});
+    } catch {}
   }
   if (currentLoadingTask) {
     const task = currentLoadingTask;
@@ -52,18 +147,26 @@ function cleanupPdf() {
   }
 }
 
-function updateUrl(folder, docId) {
+function updateUrl(folder, docId, query = searchEl.value.trim(), replace = false) {
   const params = new URLSearchParams();
   if (folder) params.set('folder', folder);
+  if (query) params.set('q', query);
   if (docId !== '' && docId !== null && docId !== undefined) params.set('doc', String(docId));
-  const query = params.toString();
-  const newUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname;
-  history.pushState({ folder, docId }, '', newUrl);
+  const qs = params.toString();
+  const newUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+  const state = { folder, docId, query };
+
+  if (replace) {
+    history.replaceState(state, '', newUrl);
+  } else {
+    history.pushState(state, '', newUrl);
+  }
 }
 
 function applyStateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   currentFolder = normalizeFolder(params.get('folder') || '');
+  searchEl.value = params.get('q') || '';
   const docId = params.get('doc');
 
   renderAll();
@@ -80,17 +183,13 @@ function applyStateFromUrl() {
 
 async function loadDocs() {
   try {
-    const res = await fetch(`/api/docs?t=${Date.now()}`, {
-      headers: { 'x-app-client': 'web' }
-    });
-    if (!res.ok) throw new Error();
-    docs = await res.json();
+    docs = await fetchApiJson('/api/docs');
     applyStateFromUrl();
-  } catch {
+  } catch (err) {
     docListEl.replaceChildren();
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'Không tải được danh sách tài liệu.';
+    p.textContent = formatErrorMessage(err, 'Không tải được danh sách tài liệu.');
     docListEl.appendChild(p);
   }
 }
@@ -98,11 +197,8 @@ async function loadDocs() {
 async function getItemDetail(id, action = 'view') {
   const cacheKey = `${id}:${action}`;
   if (itemCache.has(cacheKey)) return itemCache.get(cacheKey);
-  const res = await fetch(`/api/docs?id=${id}&action=${action}&t=${Date.now()}`, {
-    headers: { 'x-app-client': 'web' }
-  });
-  if (!res.ok) throw new Error();
-  const data = await res.json();
+  const url = `/api/docs?id=${encodeURIComponent(id)}&action=${encodeURIComponent(action)}`;
+  const data = await fetchApiJson(url);
   itemCache.set(cacheKey, data);
   return data;
 }
@@ -155,15 +251,23 @@ function setViewerMessage(text) {
 }
 
 async function openDoc(doc, pushHistory = true) {
-  if (pushHistory) updateUrl(currentFolder, doc.id);
+  if (!modal.classList.contains('open')) {
+    lastFocusedEl = document.activeElement;
+  }
+  if (pushHistory) updateUrl(currentFolder, doc.id, searchEl.value.trim(), false);
 
   const currentToken = ++renderToken;
   cleanupPdf();
 
   modalTitle.textContent = doc.title;
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  pdfViewer.tabIndex = 0;
   pdfViewer.classList.remove('is-video', 'is-drive');
   modal.classList.add('open');
   document.body.style.overflow = 'hidden';
+  setBackgroundInert(true);
+  closeModalBtn?.focus();
   setViewerMessage('Đang tải tài liệu...');
 
   try {
@@ -175,20 +279,37 @@ async function openDoc(doc, pushHistory = true) {
     } else {
       await renderPdfPages(info.fileUrl, currentToken);
     }
-  } catch {
+  } catch (err) {
     if (currentToken === renderToken) {
-      setViewerMessage('Không tải được tài liệu. Vui lòng thử lại.');
+      setViewerMessage(formatErrorMessage(err, 'Không tải được tài liệu. Vui lòng thử lại.'));
     }
   }
 }
 
+function unloadPage(slot, totalPages) {
+  if (slot.dataset.loaded !== '1') return;
+  const canvas = slot.querySelector('canvas');
+  if (canvas) {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  slot.dataset.loaded = '';
+  if (slot.dataset.ratio) {
+    slot.style.aspectRatio = slot.dataset.ratio;
+  }
+  slot.textContent = `Trang ${slot.dataset.pageNum}/${totalPages}`;
+}
+
 async function renderSinglePage(pdf, pageNum, slot, baseScale, currentToken) {
-  if (currentToken !== renderToken || slot.dataset.loaded === '1') return;
-  slot.dataset.loaded = '1';
+  if (currentToken !== renderToken || slot.dataset.loaded) return;
+  slot.dataset.loaded = 'loading';
 
   try {
     const page = await pdf.getPage(pageNum);
-    if (currentToken !== renderToken) return;
+    if (currentToken !== renderToken || slot.dataset.visible !== '1') {
+      slot.dataset.loaded = '';
+      return;
+    }
 
     const rawViewport = page.getViewport({ scale: 1 });
     const maxCanvasWidth = window.innerWidth <= 600 ? 950 : 1450;
@@ -203,9 +324,16 @@ async function renderSinglePage(pdf, pageNum, slot, baseScale, currentToken) {
     canvas.style.display = 'block';
 
     await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    if (currentToken !== renderToken) return;
+    if (currentToken !== renderToken || slot.dataset.visible !== '1') {
+      canvas.width = 0;
+      canvas.height = 0;
+      slot.dataset.loaded = '';
+      return;
+    }
 
+    slot.dataset.ratio = `${viewport.width} / ${viewport.height}`;
     slot.style.aspectRatio = 'auto';
+    slot.dataset.loaded = '1';
     slot.replaceChildren(canvas);
   } catch {
     slot.dataset.loaded = '';
@@ -219,7 +347,8 @@ async function renderPdfPages(url, currentToken) {
       url,
       disableAutoFetch: true,
       disableStream: true,
-      rangeChunkSize: 512 * 1024
+      rangeChunkSize: 512 * 1024,
+      isEvalSupported: false
     });
     currentLoadingTask = loadingTask;
 
@@ -239,20 +368,26 @@ async function renderPdfPages(url, currentToken) {
     };
 
     const pdf = await loadingTask.promise;
-    if (currentToken !== renderToken) return;
+    if (currentToken !== renderToken) {
+      pdf.destroy().catch(() => {});
+      return;
+    }
+    currentPdf = pdf;
 
     isReady = true;
     loadingTask.onProgress = null;
 
     setViewerMessage('Đang dựng trang 1...');
-    const baseScale = window.innerWidth <= 600 ? 1.4 : 1.8;
+    const isMobile = window.innerWidth <= 600;
+    const baseScale = isMobile ? 1.4 : 1.8;
     const firstPage = await pdf.getPage(1);
     if (currentToken !== renderToken) return;
 
     const rawFirst = firstPage.getViewport({ scale: 1 });
-    const maxCanvasWidth = window.innerWidth <= 600 ? 950 : 1450;
+    const maxCanvasWidth = isMobile ? 950 : 1450;
     const safeFirstScale = Math.min(baseScale, maxCanvasWidth / rawFirst.width);
     const baseViewport = firstPage.getViewport({ scale: safeFirstScale });
+    const defaultRatio = `${baseViewport.width} / ${baseViewport.height}`;
 
     pdfViewer.replaceChildren();
 
@@ -260,9 +395,11 @@ async function renderPdfPages(url, currentToken) {
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       const slot = document.createElement('div');
       slot.dataset.pageNum = String(pageNum);
+      slot.dataset.ratio = defaultRatio;
+      slot.dataset.visible = '0';
       slot.style.width = '100%';
       slot.style.maxWidth = `${Math.round(baseViewport.width)}px`;
-      slot.style.aspectRatio = `${baseViewport.width} / ${baseViewport.height}`;
+      slot.style.aspectRatio = defaultRatio;
       slot.style.margin = '0 auto 12px';
       slot.style.background = '#fff';
       slot.style.display = 'flex';
@@ -270,38 +407,66 @@ async function renderPdfPages(url, currentToken) {
       slot.style.justifyContent = 'center';
       slot.style.color = '#64748b';
       slot.style.fontSize = '0.9rem';
-      slot.textContent = `Đang tải trang ${pageNum}/${pdf.numPages}...`;
+      slot.textContent = `Trang ${pageNum}/${pdf.numPages}`;
       pdfViewer.appendChild(slot);
       slots.push(slot);
     }
 
-    await renderSinglePage(pdf, 1, slots[0], baseScale, currentToken);
-    if (slots[1]) {
-      renderSinglePage(pdf, 2, slots[1], baseScale, currentToken);
-    }
+    const maxConcurrent = isMobile ? 1 : 2;
+    let activeRenders = 0;
+    const renderQueue = [];
 
-    if (slots.length > 2) {
-      pageObserver = new IntersectionObserver(
-        (entries) => {
-          entries.forEach((entry) => {
-            if (entry.isIntersecting) {
-              const target = entry.target;
-              const pNum = Number(target.dataset.pageNum);
-              pageObserver?.unobserve(target);
-              renderSinglePage(pdf, pNum, target, baseScale, currentToken);
-            }
-          });
-        },
-        { root: null, rootMargin: '1000px 0px' }
-      );
+    const processQueue = () => {
+      if (currentToken !== renderToken) return;
+      while (activeRenders < maxConcurrent && renderQueue.length > 0) {
+        const slot = renderQueue.shift();
+        slot.dataset.queued = '';
+        if (slot.dataset.visible !== '1' || slot.dataset.loaded) continue;
 
-      for (let i = 2; i < slots.length; i++) {
-        pageObserver.observe(slots[i]);
+        activeRenders++;
+        const pNum = Number(slot.dataset.pageNum);
+        renderSinglePage(pdf, pNum, slot, baseScale, currentToken).finally(() => {
+          activeRenders--;
+          processQueue();
+        });
       }
-    }
-  } catch {
+    };
+
+    const enqueueRender = (slot) => {
+      if (slot.dataset.loaded || slot.dataset.queued === '1') return;
+      slot.dataset.queued = '1';
+      renderQueue.push(slot);
+      processQueue();
+    };
+
+    slots[0].dataset.visible = '1';
+    await renderSinglePage(pdf, 1, slots[0], baseScale, currentToken);
+
+    pageObserver = new IntersectionObserver(
+      (entries) => {
+        if (currentToken !== renderToken) return;
+        entries.forEach((entry) => {
+          const target = entry.target;
+          if (entry.isIntersecting) {
+            target.dataset.visible = '1';
+            enqueueRender(target);
+          } else {
+            target.dataset.visible = '0';
+            unloadPage(target, pdf.numPages);
+          }
+        });
+      },
+      { root: null, rootMargin: isMobile ? '900px 0px' : '1400px 0px' }
+    );
+
+    slots.forEach((slot) => pageObserver.observe(slot));
+  } catch (err) {
     if (currentToken === renderToken) {
-      setViewerMessage('Không tải được PDF. Vui lòng thử lại hoặc dùng nút Tải về.');
+      const msg =
+        err?.name === 'MissingPDFException'
+          ? 'Tệp PDF không tồn tại trên kho lưu trữ (404).'
+          : 'Không tải được PDF. Vui lòng kiểm tra mạng hoặc dùng nút Tải về.';
+      setViewerMessage(msg);
     }
   }
 }
@@ -321,19 +486,26 @@ function openEmbed(embedUrl, title, isDrive) {
 }
 
 function closePreview(pushHistory = true) {
-  if (pushHistory && modal.classList.contains('open')) {
-    updateUrl(currentFolder, '');
+  const wasOpen = modal.classList.contains('open');
+  if (pushHistory && wasOpen) {
+    updateUrl(currentFolder, '', searchEl.value.trim(), false);
   }
   renderToken++;
   cleanupPdf();
   modal.classList.remove('open');
   pdfViewer.classList.remove('is-video', 'is-drive');
   document.body.style.overflow = '';
+  setBackgroundInert(false);
   pdfViewer.replaceChildren();
+
+  if (wasOpen && lastFocusedEl && lastFocusedEl.isConnected) {
+    lastFocusedEl.focus();
+  }
+  lastFocusedEl = null;
 }
 
 function renderFolders() {
-  const q = searchEl.value.trim();
+  const q = normalizeText(searchEl.value);
   if (q) {
     folderSection.style.display = 'none';
     return 0;
@@ -383,7 +555,7 @@ function renderFolders() {
     btn.append(icon, title, sub);
     btn.addEventListener('click', () => {
       currentFolder = fullPath;
-      updateUrl(currentFolder, '');
+      updateUrl(currentFolder, '', '', false);
       renderAll();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
@@ -406,7 +578,7 @@ function renderBreadcrumb() {
   homeBtn.textContent = '← Trang chủ';
   homeBtn.addEventListener('click', () => {
     currentFolder = '';
-    updateUrl('', '');
+    updateUrl('', '', searchEl.value.trim(), false);
     renderAll();
   });
   breadcrumbEl.appendChild(homeBtn);
@@ -431,7 +603,7 @@ function renderBreadcrumb() {
       btn.textContent = part;
       btn.addEventListener('click', () => {
         currentFolder = targetPath;
-        updateUrl(currentFolder, '');
+        updateUrl(currentFolder, '', searchEl.value.trim(), false);
         renderAll();
       });
       breadcrumbEl.appendChild(btn);
@@ -490,21 +662,16 @@ async function handleDownload(doc, btn) {
       return;
     }
 
-    const res = await fetch(info.fileUrl);
-    if (!res.ok) throw new Error();
-    const blob = await res.blob();
-    const blobUrl = URL.createObjectURL(blob);
-
+    // Tải trực tiếp file nội bộ, không nạp toàn bộ vào RAM qua Blob
     const tempLink = document.createElement('a');
-    tempLink.href = blobUrl;
-    tempLink.download = info.filename;
+    tempLink.href = info.fileUrl;
+    tempLink.download = info.filename || 'tai-lieu.pdf';
+    tempLink.rel = 'noopener noreferrer';
     document.body.appendChild(tempLink);
     tempLink.click();
     tempLink.remove();
-
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-  } catch {
-    alert('Không tải được file. Vui lòng thử lại.');
+  } catch (err) {
+    alert(formatErrorMessage(err, 'Không tải được file. Vui lòng thử lại.'));
   } finally {
     btn.disabled = false;
     btn.textContent = originalText;
@@ -512,14 +679,14 @@ async function handleDownload(doc, btn) {
 }
 
 function renderDocs(subfolderCount) {
-  const q = searchEl.value.trim().toLowerCase();
+  const q = normalizeText(searchEl.value);
 
   const filtered = docs.filter(d => {
     const folderPath = normalizeFolder(d.folder);
     if (q) {
-      return (d.title || '').toLowerCase().includes(q) ||
-             (d.description || '').toLowerCase().includes(q) ||
-             folderPath.toLowerCase().includes(q);
+      return normalizeText(d.title).includes(q) ||
+             normalizeText(d.description).includes(q) ||
+             normalizeText(folderPath).includes(q);
     }
     if (!currentFolder) return true;
     return folderPath === currentFolder;
@@ -580,7 +747,7 @@ function renderDocs(subfolderCount) {
 
     const viewBtn = document.createElement('button');
     viewBtn.className = 'btn btn-view';
-    viewBtn.textContent = 'Xem';
+    viewBtn.textContent = doc.isVideo ? 'Xem video' : 'Xem';
     viewBtn.addEventListener('click', () => openDoc(doc, true));
 
     if (doc.kind === 'youtube' || doc.noDownload) {
@@ -610,13 +777,49 @@ function renderAll() {
 document.getElementById('homeBtn').addEventListener('click', () => {
   currentFolder = '';
   searchEl.value = '';
-  updateUrl('', '');
+  updateUrl('', '', '', false);
   renderAll();
 });
-document.getElementById('closeModal').addEventListener('click', () => closePreview(true));
+
+closeModalBtn.addEventListener('click', () => closePreview(true));
 modal.addEventListener('click', (e) => { if (e.target === modal) closePreview(true); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(true); });
+
+document.addEventListener('keydown', (e) => {
+  if (!modal.classList.contains('open')) return;
+
+  if (e.key === 'Escape') {
+    closePreview(true);
+    return;
+  }
+
+  if (e.key === 'Tab') {
+    const focusables = getFocusableElements(modal);
+    if (!focusables.length) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+
+    if (e.shiftKey) {
+      if (document.activeElement === first || !modal.contains(document.activeElement)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else {
+      if (document.activeElement === last || !modal.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+});
+
 window.addEventListener('popstate', applyStateFromUrl);
-searchEl.addEventListener('input', renderAll);
+
+searchEl.addEventListener('input', () => {
+  updateUrl(currentFolder, '', searchEl.value.trim(), true);
+  renderAll();
+});
 
 loadDocs();
