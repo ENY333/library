@@ -580,7 +580,7 @@ function renderDocs(subfolderCount) {
 
     const viewBtn = document.createElement('button');
     viewBtn.className = 'btn btn-view';
-    viewBtn.textContent = doc.isVideo ? 'Xem video' : 'Xem';
+    viewBtn.textContent = 'Xem';
     viewBtn.addEventListener('click', () => openDoc(doc, true));
 
     if (doc.kind === 'youtube' || doc.noDownload) {
