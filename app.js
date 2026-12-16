@@ -5,6 +5,7 @@ let docs = [];
 let currentFolder = '';
 let renderToken = 0;
 let pageObserver = null;
+let currentLoadingTask = null;
 const itemCache = new Map();
 
 const searchEl = document.getElementById('search');
@@ -35,6 +36,20 @@ function normalizeFolder(f) {
     .map(s => s.trim())
     .filter(Boolean)
     .join('/');
+}
+
+function cleanupPdf() {
+  if (pageObserver) {
+    pageObserver.disconnect();
+    pageObserver = null;
+  }
+  if (currentLoadingTask) {
+    const task = currentLoadingTask;
+    currentLoadingTask = null;
+    try {
+      task.destroy().catch(() => {});
+    } catch {}
+  }
 }
 
 function updateUrl(folder, docId) {
@@ -143,10 +158,7 @@ async function openDoc(doc, pushHistory = true) {
   if (pushHistory) updateUrl(currentFolder, doc.id);
 
   const currentToken = ++renderToken;
-  if (pageObserver) {
-    pageObserver.disconnect();
-    pageObserver = null;
-  }
+  cleanupPdf();
 
   modalTitle.textContent = doc.title;
   pdfViewer.classList.remove('is-video', 'is-drive');
@@ -170,7 +182,7 @@ async function openDoc(doc, pushHistory = true) {
   }
 }
 
-async function renderSinglePage(pdf, pageNum, slot, scale, currentToken) {
+async function renderSinglePage(pdf, pageNum, slot, baseScale, currentToken) {
   if (currentToken !== renderToken || slot.dataset.loaded === '1') return;
   slot.dataset.loaded = '1';
 
@@ -178,10 +190,14 @@ async function renderSinglePage(pdf, pageNum, slot, scale, currentToken) {
     const page = await pdf.getPage(pageNum);
     if (currentToken !== renderToken) return;
 
-    const viewport = page.getViewport({ scale });
+    const rawViewport = page.getViewport({ scale: 1 });
+    const maxCanvasWidth = window.innerWidth <= 600 ? 950 : 1450;
+    const safeScale = Math.min(baseScale, maxCanvasWidth / rawViewport.width);
+    const viewport = page.getViewport({ scale: safeScale });
+
     const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
     canvas.style.width = '100%';
     canvas.style.height = 'auto';
     canvas.style.display = 'block';
@@ -201,15 +217,20 @@ async function renderPdfPages(url, currentToken) {
     const loadingTask = pdfjsLib.getDocument({
       url,
       disableAutoFetch: true,
-      disableStream: false,
-      rangeChunkSize: 1024 * 1024
+      disableStream: true,
+      rangeChunkSize: 512 * 1024
     });
+    currentLoadingTask = loadingTask;
 
     loadingTask.onProgress = ({ loaded, total }) => {
       if (currentToken !== renderToken) return;
       if (total > 0) {
-        const pct = Math.min(99, Math.round((loaded / total) * 100));
-        setViewerMessage(`Đang tải tài liệu... ${pct}%`);
+        if (loaded >= total) {
+          setViewerMessage('Đã tải xong dữ liệu, đang dựng trang 1...');
+        } else {
+          const pct = Math.min(99, Math.round((loaded / total) * 100));
+          setViewerMessage(`Đang tải tài liệu... ${pct}%`);
+        }
       } else {
         const mb = (loaded / (1024 * 1024)).toFixed(1);
         setViewerMessage(`Đang tải tài liệu... (${mb} MB)`);
@@ -219,11 +240,16 @@ async function renderPdfPages(url, currentToken) {
     const pdf = await loadingTask.promise;
     if (currentToken !== renderToken) return;
 
-    const scale = window.innerWidth <= 600 ? 1.4 : 1.8;
+    setViewerMessage('Đang dựng trang 1...');
+    const baseScale = window.innerWidth <= 600 ? 1.4 : 1.8;
     const firstPage = await pdf.getPage(1);
     if (currentToken !== renderToken) return;
 
-    const baseViewport = firstPage.getViewport({ scale });
+    const rawFirst = firstPage.getViewport({ scale: 1 });
+    const maxCanvasWidth = window.innerWidth <= 600 ? 950 : 1450;
+    const safeFirstScale = Math.min(baseScale, maxCanvasWidth / rawFirst.width);
+    const baseViewport = firstPage.getViewport({ scale: safeFirstScale });
+
     pdfViewer.replaceChildren();
 
     const slots = [];
@@ -245,9 +271,9 @@ async function renderPdfPages(url, currentToken) {
       slots.push(slot);
     }
 
-    await renderSinglePage(pdf, 1, slots[0], scale, currentToken);
+    await renderSinglePage(pdf, 1, slots[0], baseScale, currentToken);
     if (slots[1]) {
-      renderSinglePage(pdf, 2, slots[1], scale, currentToken);
+      renderSinglePage(pdf, 2, slots[1], baseScale, currentToken);
     }
 
     if (slots.length > 2) {
@@ -258,7 +284,7 @@ async function renderPdfPages(url, currentToken) {
               const target = entry.target;
               const pNum = Number(target.dataset.pageNum);
               pageObserver?.unobserve(target);
-              renderSinglePage(pdf, pNum, target, scale, currentToken);
+              renderSinglePage(pdf, pNum, target, baseScale, currentToken);
             }
           });
         },
@@ -295,10 +321,7 @@ function closePreview(pushHistory = true) {
     updateUrl(currentFolder, '');
   }
   renderToken++;
-  if (pageObserver) {
-    pageObserver.disconnect();
-    pageObserver = null;
-  }
+  cleanupPdf();
   modal.classList.remove('open');
   pdfViewer.classList.remove('is-video', 'is-drive');
   document.body.style.overflow = '';
