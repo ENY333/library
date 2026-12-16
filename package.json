@@ -1,0 +1,11 @@
+{
+  "name": "libraryen",
+  "private": true,
+  "scripts": {
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "clean-css": "^5.3.3",
+    "javascript-obfuscator": "^4.1.1"
+  }
+}
