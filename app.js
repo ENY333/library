@@ -196,10 +196,15 @@ async function loadDocs() {
 
 async function getItemDetail(id, action = 'view') {
   const cacheKey = `${id}:${action}`;
-  if (itemCache.has(cacheKey)) return itemCache.get(cacheKey);
+  const cached = itemCache.get(cacheKey);
+  if (cached && (!cached.expiresAt || Date.now() < cached.expiresAt - 60000)) {
+    return cached.data;
+  }
   const url = `/api/docs?id=${encodeURIComponent(id)}&action=${encodeURIComponent(action)}`;
   const data = await fetchApiJson(url);
-  itemCache.set(cacheKey, data);
+  if (action !== 'download') {
+    itemCache.set(cacheKey, { data, expiresAt: data.expiresAt || 0 });
+  }
   return data;
 }
 
