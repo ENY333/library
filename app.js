@@ -662,10 +662,32 @@ async function handleDownload(doc, btn) {
 
   try {
     const info = await getItemDetail(doc.id, 'download');
+    const targetUrl = info.downloadUrl || info.fileUrl;
+
+    if (!targetUrl) {
+      throw new Error('Không tìm thấy đường dẫn tải xuống.');
+    }
+
     if (info.kind === 'drive' || info.kind === 'r2') {
-      window.open(info.downloadUrl || info.fileUrl, '_blank', 'noopener,noreferrer');
+      window.location.assign(targetUrl);
       return;
     }
+
+    // Tải trực tiếp file nội bộ
+    const tempLink = document.createElement('a');
+    tempLink.href = targetUrl;
+    tempLink.download = info.filename || 'tai-lieu.pdf';
+    tempLink.rel = 'noopener noreferrer';
+    document.body.appendChild(tempLink);
+    tempLink.click();
+    tempLink.remove();
+  } catch (err) {
+    alert(formatErrorMessage(err, 'Không tải được file. Vui lòng thử lại.'));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalText;
+  }
+}
 
     // Tải trực tiếp file nội bộ, không nạp toàn bộ vào RAM qua Blob
     const tempLink = document.createElement('a');
