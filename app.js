@@ -689,22 +689,6 @@ async function handleDownload(doc, btn) {
   }
 }
 
-    // Tải trực tiếp file nội bộ, không nạp toàn bộ vào RAM qua Blob
-    const tempLink = document.createElement('a');
-    tempLink.href = info.fileUrl;
-    tempLink.download = info.filename || 'tai-lieu.pdf';
-    tempLink.rel = 'noopener noreferrer';
-    document.body.appendChild(tempLink);
-    tempLink.click();
-    tempLink.remove();
-  } catch (err) {
-    alert(formatErrorMessage(err, 'Không tải được file. Vui lòng thử lại.'));
-  } finally {
-    btn.disabled = false;
-    btn.textContent = originalText;
-  }
-}
-
 function renderDocs(subfolderCount) {
   const q = normalizeText(searchEl.value);
 
