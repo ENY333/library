@@ -216,7 +216,14 @@
     "path": "r2://LICHSU/sử-12 .pdf",
     "cover": "bia-toan.jpg",
     "date": "16/12/2026"
+  },
+  {
+    "title": "CÔNG THỨC",
+    "folder": "LỚP 12/TOÁN/CÔNG THỨC",
+    "description": "Công thức",
+    "path": "r2://TOAN12/Công thức toán 12.pdf",
+    "cover": "bia-toan.jpg",
+    "date": "16/12/2026"
   }
-
 
 ]
