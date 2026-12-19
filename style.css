@@ -149,7 +149,7 @@ section {
 
 .doc-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(433px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
   gap: 16px;
 }
 
@@ -164,13 +164,12 @@ section {
 
 .thumb-wrap {
   position: relative;
-  height: 612px;
+  aspect-ratio: 210 / 297;
   background: #111318;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px;
 }
 
 .thumb-img {
