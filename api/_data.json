@@ -224,6 +224,20 @@
     "path": "r2://TOAN12/Công thức toán 12.pdf",
     "cover": "bia-toan.jpg",
     "date": "16/12/2026"
+  },
+  {
+    "title": "Bộ đề kiểm tra theo bài học ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/bo-de-kiem-tra-theo-bai-hoc-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so.pdf",
+    "cover": "bo-de-kiem-tra-theo-bai-hoc-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so.jpg",
+    "date": "17/08/2026"
+  },
+  {
+    "title": "Tuyển tập 550 bài toán khảo sát hàm số có chứa tham số m",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/tuyen-tap-550-bai-toan-khao-sat-ham-so-co-chua-tham-so-m.pdf",
+    "cover": "tuyen-tap-550-bai-toan-khao-sat-ham-so-co-chua-tham-so-m.jpg",
+    "date": "10/08/2026"
   }
 
 ]
