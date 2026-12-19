@@ -273,6 +273,34 @@
     "path": "r2://TOAN12/chuyen-de-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-le-minh-kha.pdf",
     "cover": "chuyen-de-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-le-minh-kha.png",
     "date": "24/06/2026"
+  },
+  {
+    "title": "Nắm trọn chuyên đề ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số Toán 12",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/nam-tron-chuyen-de-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-toan-12.pdf",
+    "cover": "nam-tron-chuyen-de-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-toan-12.png",
+    "date": "17/06/2026"
+  },
+  {
+    "title": "Chuyên đề cực trị của hàm số môn Toán 12 định hướng cấu trúc mới",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/chuyen-de-cuc-tri-cua-ham-so-mon-toan-12-dinh-huong-cau-truc-moi.pdf",
+    "cover": "chuyen-de-cuc-tri-cua-ham-so-mon-toan-12-dinh-huong-cau-truc-moi.png",
+    "date": "15/06/2026"
+  },
+  {
+    "title": "Chuyên đề tính đơn điệu của hàm số môn Toán 12 định hướng cấu trúc mới",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/chuyen-de-tinh-don-dieu-cua-ham-so-mon-toan-12-dinh-huong-cau-truc-moi.pdf",
+    "cover": "chuyen-de-tinh-don-dieu-cua-ham-so-mon-toan-12-dinh-huong-cau-truc-moi.png",
+    "date": "15/06/2026"
+  },
+  {
+    "title": "Bài toán thực tế về hàm số môn Toán 12 – Võ Công Trường",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/bai-toan-thuc-te-ve-ham-so-mon-toan-12-vo-cong-truong.pdf",
+    "cover": "bai-toan-thuc-te-ve-ham-so-mon-toan-12-vo-cong-truong.png",
+    "date": "15/06/2026"
   }
 
 ]
