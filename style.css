@@ -149,7 +149,7 @@ section {
 
 .doc-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(433px, 1fr));
   gap: 16px;
 }
 
@@ -164,7 +164,7 @@ section {
 
 .thumb-wrap {
   position: relative;
-  height: 300px;
+  height: 612px;
   background: #111318;
   overflow: hidden;
   display: flex;
