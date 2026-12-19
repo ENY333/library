@@ -238,6 +238,41 @@
     "path": "r2://TOAN12/tuyen-tap-550-bai-toan-khao-sat-ham-so-co-chua-tham-so-m.pdf",
     "cover": "tuyen-tap-550-bai-toan-khao-sat-ham-so-co-chua-tham-so-m.jpg",
     "date": "10/08/2026"
+  },
+  {
+    "title": "Tư duy toán thực tế hàm số và ứng dụng lớp 12 – Đinh Xuân Nhị",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/tu-duy-toan-thuc-te-ham-so-va-ung-dung-lop-12-dinh-xuan-nhi.pdf",
+    "cover": "tu-duy-toan-thuc-te-ham-so-va-ung-dung-lop-12-dinh-xuan-nhi.png",
+    "date": "25/07/2026"
+  },
+  {
+    "title": "Tự luận và trắc nghiệm ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số Toán 12 KNTTVCS",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/tu-luan-va-trac-nghiem-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-toan-12-knttvcs.pdf",
+    "cover": "tu-luan-va-trac-nghiem-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-toan-12-knttvcs.png",
+    "date": "18/07/2026"
+  },
+  {
+    "title": "Chuyên đề đường tiệm cận của đồ thị hàm số Toán 12 định hướng cấu trúc mới",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/chuyen-de-duong-tiem-can-cua-do-thi-ham-so-toan-12-dinh-huong-cau-truc-moi.pdf",
+    "cover": "chuyen-de-duong-tiem-can-cua-do-thi-ham-so-toan-12-dinh-huong-cau-truc-moi.png",
+    "date": "10/07/2026"
+  },
+  {
+    "title": "Chuyên đề GTLN – GTNN của hàm số môn Toán 12 định hướng cấu trúc mới",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/chuyen-de-gtln-gtnn-cua-ham-so-mon-toan-12-dinh-huong-cau-truc-moi.pdf",
+    "cover": "chuyen-de-gtln-gtnn-cua-ham-so-mon-toan-12-dinh-huong-cau-truc-moi.png",
+    "date": "24/06/2026"
+  },
+  {
+    "title": "Chuyên đề ứng dụng đạo hàm để khảo sát và vẽ đồ thị hàm số – Lê Minh Kha",
+    "folder": "LỚP 12/TOÁN/Khảo Sát Và Vẽ Đồ Thị Hàm Số",
+    "path": "r2://TOAN12/chuyen-de-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-le-minh-kha.pdf",
+    "cover": "chuyen-de-ung-dung-dao-ham-de-khao-sat-va-ve-do-thi-ham-so-le-minh-kha.png",
+    "date": "24/06/2026"
   }
 
 ]
